@@ -1,0 +1,184 @@
+"""Grounded explanation rendering and per-request model accounting."""
+
+import json
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from decimal import Decimal
+from http.client import HTTPException
+from time import perf_counter
+
+
+@dataclass(frozen=True)
+class Tariff:
+    input: Decimal
+    cached: Decimal
+    output: Decimal
+    currency: str
+    version: str
+
+
+@dataclass(frozen=True)
+class ModelResult:
+    selection: dict | None
+    usage: list[dict | None]
+    status: str = 'ok'
+
+
+def allowed_templates(intent, facts):
+    if intent == 'why':
+        return ['why', 'why_compact']
+    if len(facts) > 1 and len({fact['currency'] for fact in facts}) == 1:
+        return ['compare', 'compare_by_price']
+    return ['compare']
+
+
+def token_counts(usage, *, cache_rate_differs):
+    if not isinstance(usage, dict):
+        return None
+    prompt = usage.get('prompt_tokens')
+    output = usage.get('completion_tokens')
+    details = usage.get('prompt_tokens_details') or {}
+    if not isinstance(details, dict):
+        return None
+    cached = details.get('cached_tokens', usage.get('prompt_cache_hit_tokens'))
+    if cached is None and not cache_rate_differs:
+        cached = 0
+    if any(type(value) is not int or value < 0 for value in (prompt, cached, output)):
+        return None
+    if cached > prompt:
+        return None
+    return prompt - cached, cached, output
+
+
+def price_usage(calls, tariff):
+    if not calls:
+        return Decimal('0')
+    if tariff is None:
+        return None
+    total = Decimal('0')
+    for usage in calls:
+        counts = token_counts(usage, cache_rate_differs=tariff.input != tariff.cached)
+        if counts is None:
+            return None
+        prompt, cached, output = counts
+        total += prompt * tariff.input + cached * tariff.cached + output * tariff.output
+    return total / 1_000_000
+
+
+def reported_cost(calls):
+    if not calls:
+        return None
+    total = Decimal('0')
+    for usage in calls:
+        amount = usage.get('cost_rub') if isinstance(usage, dict) else None
+        if type(amount) not in (int, float):
+            return None
+        value = Decimal(str(amount))
+        if not value.is_finite() or value < 0:
+            return None
+        total += value
+    return {'amount': float(total), 'currency': 'RUB'}
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+@dataclass(frozen=True)
+class ChatCompletions:
+    base_url: str
+    model: str
+    key: str = field(repr=False)
+    timeout: float = 15.0
+
+    def __call__(self, facts, intent):
+        prompt = {'intent': intent, 'facts': facts, 'templates': allowed_templates(intent, facts)}
+        request = urllib.request.Request(
+            f'{self.base_url.rstrip("/")}/chat/completions',
+            data=json.dumps({
+                'model': self.model,
+                'messages': [
+                    {'role': 'system', 'content': (
+                        'Select a supplied template based on the facts and intent. Prefer why_compact '
+                        'for a short self-explanatory fact, and compare_by_price when the price '
+                        'differences aid comparison. Return a JSON object with template_id and '
+                        'evidence_ids (all fact IDs in order). Do not output natural language.'
+                    )},
+                    {'role': 'user', 'content': json.dumps(prompt, ensure_ascii=False)},
+                ],
+                'max_tokens': 768,
+                'response_format': {'type': 'json_object'},
+            }, ensure_ascii=False).encode(),
+            headers={'Authorization': f'Bearer {self.key}', 'Content-Type': 'application/json'},
+            method='POST',
+        )
+        try:
+            opener = urllib.request.build_opener(NoRedirect())
+            with opener.open(request, timeout=self.timeout) as response:
+                payload = json.load(response)
+        except urllib.error.HTTPError as error:
+            return ModelResult(None, [None], f'http_{error.code}')
+        except TimeoutError:
+            return ModelResult(None, [None], 'llm_timeout')
+        except (OSError, ValueError, HTTPException):
+            return ModelResult(None, [None], 'model_transport_error')
+        if not isinstance(payload, dict):
+            return ModelResult(None, [None], 'invalid_response')
+        usage = [payload.get('usage')]
+        try:
+            selection = json.loads(payload['choices'][0]['message']['content'])
+        except (KeyError, IndexError, TypeError, ValueError):
+            return ModelResult(None, usage, 'invalid_response')
+        return ModelResult(selection, usage)
+
+
+def explain(cards, intent, *, model=None, tariff=None):
+    start = perf_counter()
+    cards = cards[:1] if intent == 'why' else cards[:3]
+    facts = [
+        {'id': f'{card["offer_id"]}:{card["version"]}', 'label': card['name'],
+         'fact': card['fact'], 'amount': card['amount'], 'currency': card['currency']}
+        for card in cards
+    ]
+    outcome = ModelResult(None, [], 'template_only')
+    if model is not None:
+        try:
+            outcome = model(facts, intent)
+        except TimeoutError:
+            outcome = ModelResult(None, [None], 'llm_timeout')
+        except OSError:
+            outcome = ModelResult(None, [None], 'model_transport_error')
+
+    identifiers = [fact['id'] for fact in facts]
+    selection = outcome.selection
+    valid = (outcome.status == 'ok' and isinstance(selection, dict)
+             and selection.get('template_id') in allowed_templates(intent, facts)
+             and selection.get('evidence_ids') == identifiers)
+    status = 'invalid_selection' if outcome.status == 'ok' and not valid else outcome.status
+    cost = price_usage(outcome.usage, tariff)
+    template = selection['template_id'] if valid else intent
+    if template == 'compare_by_price':
+        cards = sorted(cards, key=lambda card: card['amount'])
+    statements = [
+        f'{card["name"]} · {card["amount"]} {card["currency"]}. {card["fact"]}'
+        for card in cards
+    ]
+    if template == 'why_compact':
+        card = cards[0]
+        statements = [card['fact'], f'Текущая цена · {card["amount"]} {card["currency"]}.']
+    return {
+        'status': 'ok',
+        'text': '\n'.join(statements),
+        'checked_at': min(card['checked_at'] for card in cards),
+        'fallback': not valid,
+        'cost': {'amount': float(cost) if cost is not None else None,
+                 'currency': tariff.currency if tariff else 'RUB'},
+        'provider_cost': reported_cost(outcome.usage),
+        'latency_ms': round((perf_counter() - start) * 1000),
+        'model_status': status,
+        'template_id': template,
+        'usage': outcome.usage,
+        'evidence_ids': identifiers,
+    }

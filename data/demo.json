@@ -1,0 +1,209 @@
+{
+  "profiles": [
+    {
+      "id": "b2b",
+      "name": "Профиль закупок B2B",
+      "group": "B2B",
+      "organization_type": "legal_entity",
+      "purchases": [
+        {
+          "item_id": "item-b2b-core",
+          "name": "Гранит: Учёт ресурсов",
+          "release": "2.0",
+          "platform": "Windows"
+        }
+      ]
+    },
+    {
+      "id": "b2c",
+      "name": "Профиль закупок B2C",
+      "group": "B2C",
+      "organization_type": "individual",
+      "purchases": [
+        {
+          "item_id": "item-b2c-home",
+          "name": "Гранит: Домашняя бухгалтерия",
+          "release": "1.0",
+          "platform": "Windows"
+        }
+      ]
+    },
+    {
+      "id": "empty",
+      "name": "Пустой профиль",
+      "group": "B2C",
+      "organization_type": "individual",
+      "purchases": []
+    }
+  ],
+  "offers": [
+    {
+      "offer_id": "offer-b2b-backup",
+      "item_id": "item-b2b-backup",
+      "name": "Гранит: Модуль резервного копирования",
+      "sku": "GRN-B2B-BKP-20",
+      "available": true,
+      "amount": 4500,
+      "currency": "RUB",
+      "organization_types": [
+        "legal_entity"
+      ],
+      "checked_at": "2026-11-26T09:00:00+00:00",
+      "version": "v1"
+    },
+    {
+      "offer_id": "offer-b2b-gateway",
+      "item_id": "item-b2b-gateway",
+      "name": "Гранит: Шлюз обмена данными",
+      "sku": "GRN-B2B-GTW-20",
+      "available": true,
+      "amount": 7200,
+      "currency": "RUB",
+      "organization_types": [
+        "legal_entity"
+      ],
+      "checked_at": "2026-11-26T09:00:00+00:00",
+      "version": "v1"
+    },
+    {
+      "offer_id": "offer-b2b-audit",
+      "name": "Гранит: Журнал аудита",
+      "sku": "GRN-B2B-AUD-20",
+      "available": true,
+      "amount": 3200,
+      "currency": "RUB",
+      "organization_types": [
+        "legal_entity"
+      ],
+      "checked_at": "2026-11-26T09:00:00+00:00",
+      "version": "v1"
+    },
+    {
+      "offer_id": "offer-b2b-converter",
+      "item_id": "item-b2b-converter",
+      "name": "Гранит: Конвертер отчётов",
+      "sku": "GRN-B2B-CNV-20",
+      "available": false,
+      "amount": 1800,
+      "currency": "RUB",
+      "organization_types": [
+        "legal_entity"
+      ],
+      "checked_at": "2026-11-26T09:00:00+00:00",
+      "version": "v1"
+    },
+    {
+      "offer_id": "offer-individual-forms",
+      "item_id": "item-individual-forms",
+      "name": "Гранит: Печать бланков",
+      "sku": "GRN-RET-FRM-10",
+      "available": true,
+      "amount": 900,
+      "currency": "RUB",
+      "organization_types": [
+        "individual"
+      ],
+      "checked_at": "2026-11-26T09:00:00+00:00",
+      "version": "v1"
+    },
+    {
+      "offer_id": "offer-b2c-import",
+      "item_id": "item-b2c-import",
+      "name": "Гранит: Импорт выписок",
+      "sku": "GRN-B2C-IMP-10",
+      "available": true,
+      "amount": 690,
+      "currency": "RUB",
+      "organization_types": [
+        "individual"
+      ],
+      "checked_at": "2026-11-26T09:00:00+00:00",
+      "version": "v1"
+    },
+    {
+      "offer_id": "offer-b2c-export",
+      "item_id": "item-b2c-export",
+      "name": "Гранит: Экспорт отчётов",
+      "sku": "GRN-B2C-EXP-10",
+      "available": true,
+      "amount": 450,
+      "currency": "RUB",
+      "organization_types": [
+        "individual"
+      ],
+      "checked_at": "2026-11-26T09:00:00+00:00",
+      "version": "v1"
+    }
+  ],
+  "relations": [
+    {
+      "anchor_item_id": "item-b2b-core",
+      "offer_id": "offer-b2b-backup",
+      "relation_type": "dependent_addon",
+      "priority": 1.0,
+      "fact": "Модуль резервного копирования требует установленной версии 2.0 на Windows и обращается к базе учёта напрямую.",
+      "required_release": "2.0",
+      "required_platform": "Windows",
+      "source_url": "/evidence/offer-b2b-backup",
+      "checked_at": "2026-11-26T09:00:00+00:00"
+    },
+    {
+      "anchor_item_id": "item-b2c-home",
+      "offer_id": "offer-b2c-import",
+      "relation_type": "dependent_addon",
+      "priority": 0.9,
+      "fact": "Импорт выписок встроен в версию 1.0 на Windows и использует локальный файловый обмен.",
+      "required_release": "1.0",
+      "required_platform": "Windows",
+      "source_url": "/evidence/offer-b2c-import",
+      "checked_at": "2026-11-26T09:00:00+00:00"
+    },
+    {
+      "anchor_item_id": "item-b2b-core",
+      "offer_id": "offer-b2b-gateway",
+      "relation_type": "independent_addon",
+      "priority": 0.8,
+      "fact": "Шлюз обмена работает поверх штатного программного интерфейса и не зависит от версии ядра учёта.",
+      "source_url": "/evidence/offer-b2b-gateway",
+      "checked_at": "2026-11-26T09:00:00+00:00"
+    },
+    {
+      "anchor_item_id": "item-b2c-home",
+      "offer_id": "offer-b2c-export",
+      "relation_type": "independent_addon",
+      "priority": 0.7,
+      "fact": "Экспорт отчётов формирует файлы по шаблонам без изменения основной базы.",
+      "source_url": "/evidence/offer-b2c-export",
+      "checked_at": "2026-11-26T09:00:00+00:00"
+    },
+    {
+      "anchor_item_id": "item-b2b-core",
+      "offer_id": "offer-b2b-audit",
+      "relation_type": "independent_addon",
+      "priority": 0.6,
+      "fact": "Журнал аудита подключается к установленному экземпляру и фиксирует изменения справочников.",
+      "source_url": "/evidence/offer-b2b-audit",
+      "checked_at": "2026-11-26T09:00:00+00:00"
+    },
+    {
+      "anchor_item_id": "item-b2b-core",
+      "offer_id": "offer-b2b-converter",
+      "relation_type": "dependent_addon",
+      "priority": 0.4,
+      "fact": "Конвертер отчётов снят с продажи, сборка для текущей версии ядра недоступна.",
+      "required_release": "2.0",
+      "required_platform": "Windows",
+      "source_url": "/evidence/offer-b2b-converter",
+      "checked_at": "2026-11-26T09:00:00+00:00"
+    },
+    {
+      "anchor_item_id": "item-b2b-core",
+      "offer_id": "offer-individual-forms",
+      "relation_type": "independent_addon",
+      "priority": 0.3,
+      "fact": "Печать бланков продаётся только физическим лицам, закупка от юридического лица не проводится.",
+      "source_url": "/evidence/offer-individual-forms",
+      "checked_at": "2026-11-26T09:00:00+00:00"
+    }
+  ]
+}

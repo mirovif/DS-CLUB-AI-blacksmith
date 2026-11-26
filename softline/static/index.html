@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Рекомендации · демо Softline</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#recommendations">К рекомендациям</a>
+  <aside class="sidebar">
+    <a class="brand" href="#recommendations" aria-label="Softline, к рекомендациям">
+      <span class="brand-mark" aria-hidden="true">S</span>
+      <span><strong>Softline</strong><small>Личный кабинет · демо</small></span>
+    </a>
+    <nav class="navigation" aria-label="Разделы личного кабинета">
+      <a href="#recommendations" aria-current="location"><span class="nav-icon icon-grid" aria-hidden="true"></span>Рекомендации</a>
+      <a href="#purchases"><span class="nav-icon icon-bag" aria-hidden="true"></span>История покупок</a>
+      <a href="#evidence"><span class="nav-icon icon-links" aria-hidden="true"></span>Граф связей</a>
+    </nav>
+    <section class="scenarios" aria-labelledby="scenario-heading">
+      <h2 id="scenario-heading">Проверка сценариев</h2>
+      <p>Изменения применяются к учебному каталогу.</p>
+      <div class="scenario-actions">
+        <button type="button" data-action="price_change" disabled>Изменить цену</button>
+        <button type="button" data-action="source_down" disabled>Отключить источник</button>
+        <button type="button" data-action="reset" disabled>Сбросить</button>
+      </div>
+    </section>
+  </aside>
+
+  <main class="workspace" id="recommendations">
+    <header class="topbar">
+      <div class="topbar-title">
+        <p class="eyebrow">Личный кабинет</p>
+        <h1>Рекомендации</h1>
+      </div>
+      <label class="profile-picker" for="profile-select">
+        <span>Демо-профиль</span>
+        <select id="profile-select" data-testid="profile-select" disabled>
+          <option>Загрузка…</option>
+        </select>
+      </label>
+    </header>
+
+    <div class="hero">
+      <div class="hero-copy">
+        <div class="hero-tags">
+          <span class="hero-tag"><span class="status-dot" aria-hidden="true"></span>Каталожный подбор · B1</span>
+          <span class="hero-tag" id="profile-group" data-testid="profile-group" hidden></span>
+        </div>
+        <h2>Подбор по вашим покупкам</h2>
+        <p>У каждого предложения есть причина и источник. Нажмите «Почему?», чтобы проверить условия.</p>
+      </div>
+      <div class="hero-pattern" aria-hidden="true"><span></span><span></span><span></span></div>
+    </div>
+
+    <p class="notice error-notice" id="api-error" data-testid="api-error" role="alert" hidden></p>
+    <p class="notice" id="snapshot-notice" data-testid="snapshot-notice" role="status" hidden></p>
+    <div class="notice update-notice" id="offer-notice" role="status" hidden>
+      <span id="offer-notice-text"></span>
+      <button type="button" class="button" id="refresh-offers" data-testid="refresh-offers">Обновить подбор</button>
+    </div>
+
+    <section class="recommendations" aria-labelledby="offers-heading" id="offers">
+      <header class="section-heading">
+        <h2 id="offers-heading">Доступные предложения</h2>
+        <span class="count" id="offer-count" hidden></span>
+      </header>
+      <p class="notice loading" id="loading" role="status">Подбираем предложения…</p>
+      <div class="offer-grid" id="offer-list"></div>
+      <p class="empty-panel" id="empty-offers" data-testid="empty-offers" hidden>
+        <strong>Нет доступных предложений.</strong>
+        <span>Можно выбрать другой демо-профиль или обновить подбор после восстановления источника.</span>
+      </p>
+    </section>
+
+    <section id="explanation" class="explanation" aria-labelledby="explanation-heading" aria-live="polite" hidden>
+      <header class="section-heading">
+        <h2 id="explanation-heading">Почему это предложение?</h2>
+        <button id="close-explanation" type="button" class="quiet-button">Закрыть</button>
+      </header>
+      <p id="explanation-text" data-testid="explanation-text"></p>
+      <dl class="explanation-meta" id="explanation-meta" hidden>
+        <div><dt>Проверено</dt><dd id="explanation-date"></dd></div>
+        <div><dt>Стоимость запроса</dt><dd id="explanation-cost" data-testid="explanation-cost"></dd></div>
+        <div><dt>Токены</dt><dd id="explanation-usage" data-testid="explanation-usage"></dd></div>
+        <div><dt>Задержка</dt><dd id="explanation-latency"></dd></div>
+        <div><dt>Режим ответа</dt><dd id="explanation-mode"></dd></div>
+      </dl>
+    </section>
+
+    <div class="supporting-grid" id="supporting" hidden>
+      <section class="data-panel" id="purchases" aria-labelledby="purchases-heading">
+        <header class="section-heading">
+          <h2 id="purchases-heading">История покупок</h2>
+        </header>
+        <p id="purchases-profile" class="panel-hint"></p>
+        <ul class="purchase-list" id="purchase-list"></ul>
+        <p class="muted" id="empty-purchases" hidden>В истории нет покупок.</p>
+      </section>
+      <section class="data-panel" id="evidence" aria-labelledby="evidence-heading">
+        <header class="section-heading">
+          <h2 id="evidence-heading">Граф связей</h2>
+        </header>
+        <p class="panel-hint">От покупки к предложению по проверяемому факту.</p>
+        <ul class="edge-list" id="edge-list"></ul>
+        <p class="muted" id="empty-graph" hidden>Для этого подбора связи не найдены.</p>
+        <ul class="rejection-list" id="rejection-list" aria-label="Исключённые предложения"></ul>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

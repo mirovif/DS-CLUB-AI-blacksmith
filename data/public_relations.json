@@ -1,0 +1,76 @@
+{
+  "relations": [
+    {
+      "id": "cryptopro-cryptoarm-gost3",
+      "label": "КриптоПро CSP 5.0 → КриптоАРМ ГОСТ 3",
+      "relation_type": "compatibility",
+      "priority": 2,
+      "fact": "КриптоАРМ ГОСТ 3 использует КриптоПро CSP для подписи и шифрования документов. Для этой редакции в документации Trusted указан КриптоПро CSP 5.0 R2 или новее и поддерживаемая операционная система.",
+      "source_checked_at": "2026-11-26",
+      "sources": [
+        "https://trusted.ru/documentation/cryptoarm-GOST3/v3.7/",
+        "https://trusted.ru/documentation/cryptoarm-GOST3/v3.7/001-about/03-purpose/",
+        "https://cryptoarm.ru/products/cryptoarm-gost/"
+      ],
+      "required_anchor_context": {
+        "release": "КриптоПро CSP 5.0 R2 или новее",
+        "platform": "Поддерживаемая версия ОС из документации Trusted"
+      },
+      "anchors": [
+        {"item_name": "Лицензия на право использования СКЗИ КриптоПро CSP версии 5.0 на одном рабочем месте"},
+        {"item_name": "Лицензия на право использования СКЗИ КриптоПро CSP версии 5.0 на одном рабочем месте (годовая)"}
+      ],
+      "targets": [
+        {
+          "offer_id": "420998",
+          "expected_feed": {"vendor": "Digt", "term": "бессрочная"},
+          "historical_items": [
+            {"item_name": "Лицензия на право использования ПО КриптоАРМ ГОСТ версии 3 на одном рабочем месте, бессрочная"}
+          ],
+          "organization_types": ["legal_entity", "sole_proprietor"],
+          "terms_source_url": "https://store.softline.ru/digt/kriptoarm-gost-versii-3/"
+        },
+        {
+          "offer_id": "376959",
+          "expected_feed": {"vendor": "Digt", "term": "12 мес."},
+          "historical_items": [
+            {"item_name": "Лицензия на право использования ПО КриптоАРМ ГОСТ версии 3 на одном рабочем месте, годовая"}
+          ],
+          "organization_types": ["legal_entity", "sole_proprietor"],
+          "terms_source_url": "https://store.softline.ru/digt/kriptoarm-gost-versii-3/"
+        }
+      ]
+    },
+    {
+      "id": "office-home-business-2024-visio-2024",
+      "label": "Office Home & Business 2024 → Visio 2024",
+      "relation_type": "complement",
+      "priority": 1,
+      "fact": "Если нужны схемы для документов или презентаций, Visio 2024 создаёт диаграммы, которые можно вставить в Word, PowerPoint и Excel из Office Home & Business 2024.",
+      "source_checked_at": "2026-11-26",
+      "sources": [
+        "https://support.microsoft.com/en-us/visio/copy-a-visio-drawing-to-word-powerpoint-or-excel",
+        "https://www.microsoft.com/en-us/microsoft-365/p/office-home-business-2024/cfq7ttc0pbm7"
+      ],
+      "anchors": [{"sku": "EP2-06605"}],
+      "targets": [
+        {
+          "offer_id": "473586",
+          "expected_feed": {"vendor_code": "EP2-07167"},
+          "historical_items": [{"sku": "EP2-07167"}],
+          "organization_types": ["legal_entity", "sole_proprietor"],
+          "platform": "Windows",
+          "terms_source_url": "https://store.softline.ru/microsoft/ep2-07167-473586/"
+        },
+        {
+          "offer_id": "473585",
+          "expected_feed": {"vendor_code": "EP2-07111"},
+          "historical_items": [{"sku": "EP2-07111"}],
+          "organization_types": ["legal_entity", "sole_proprietor"],
+          "platform": "Windows",
+          "terms_source_url": "https://store.softline.ru/microsoft/microsoft-visio-professional-2024/"
+        }
+      ]
+    }
+  ]
+}
