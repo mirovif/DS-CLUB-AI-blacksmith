@@ -5,6 +5,7 @@ from collections import OrderedDict, deque
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -13,6 +14,7 @@ from threading import RLock
 from time import perf_counter
 from urllib.parse import urlsplit
 
+from .agent import ToolAgent
 from .explanations import explain
 from .recommendation import recommend
 
@@ -145,7 +147,18 @@ class DemoService:
                 return self.finish_explanation(self.decline(status, stale), started,
                                                decision.id, primary['offer_id'], intent)
 
-        response = explain(cards, intent, model=self.model, tariff=self.tariff)
+        def check_offer(index):
+            with self.lock:
+                if self.sessions.get(session_id) is not session or session.decision is not decision:
+                    return 'scope_changed'
+                if session.source_down:
+                    return 'unavailable'
+                return 'changed' if self.current_cards(session, [cards[index]]) else 'ok'
+
+        model = self.model
+        if isinstance(model, ToolAgent):
+            model = partial(model, check=check_offer)
+        response = explain(cards, intent, model=model, tariff=self.tariff)
         with self.lock:
             stale = self.current_cards(session, cards)
             if self.sessions.get(session_id) is not session or session.decision is not decision:
@@ -162,20 +175,21 @@ class DemoService:
             'unavailable': 'Источник условий недоступен. Обновите подбор позже.',
             'forbidden': 'Предложение недоступно в этой сессии.',
         }
-        response = {'status': status, 'text': messages[status], 'checked_at': None}
+        response = {'status': status, 'text': messages[status], 'checked_at': None,
+                    'fallback': False, 'evidence_ids': [], 'template_id': None}
         if refs:
             response.update(remove_offer_ref=refs[0], remove_offer_refs=refs)
         return response
 
     def finish_explanation(self, response, started, decision_id, offer_id, intent):
         result = {'cost': {'amount': 0, 'currency': self.tariff.currency if self.tariff else 'RUB'},
-                  'fallback': False, 'usage': [], **response}
+                  'fallback': False, 'usage': [], 'tool_trace': [], **response}
         result['latency_ms'] = round((perf_counter() - started) * 1000)
         request_id = token_urlsafe(12)
         self.record('explanation', decision_id, request_id=request_id, offer_id=offer_id, intent=intent,
                     status=result['status'], cost=result['cost'], fallback=result['fallback'],
                     provider_cost=result.get('provider_cost'),
-                    latency_ms=result['latency_ms'], usage=result['usage'],
+                    latency_ms=result['latency_ms'], usage=result['usage'], tool_trace=result['tool_trace'],
                     model=getattr(self.model, 'model', None),
                     model_status=result.get('model_status'),
                     tariff_version=self.tariff.version if self.tariff else None)

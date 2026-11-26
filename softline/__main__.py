@@ -18,6 +18,7 @@ POLZA_MODEL = 'deepseek/deepseek-v4.1-flash-1017'
 
 
 def model_settings():
+    from .agent import ToolAgent
     from .explanations import ChatCompletions, Tariff
 
     base_url = os.environ.get('SOFTLINE_LLM_BASE_URL', POLZA_URL).rstrip('/')
@@ -45,7 +46,7 @@ def model_settings():
     timeout = float(os.environ.get('SOFTLINE_LLM_TIMEOUT', '15'))
     if not 0 < timeout <= 60:
         raise ValueError('SOFTLINE_LLM_TIMEOUT должен быть больше нуля и не выше 60 секунд.')
-    return ChatCompletions(base_url, model_id, key, timeout), tariff
+    return ToolAgent(ChatCompletions(base_url, model_id, key, timeout)), tariff
 
 
 def service(live, journal=None):
@@ -86,6 +87,15 @@ def probe(args):
     return 1 if outcome['fallback'] else 0
 
 
+def agent_eval(args):
+    from .agent_eval import evaluate_agent
+
+    fixture = json.loads((DATA / 'demo.json').read_text(encoding='utf-8'))
+    report = evaluate_agent(fixture)
+    emit(report, args.output)
+    return 0 if report['summary']['passed'] == report['summary']['total'] else 1
+
+
 def backtest(args):
     from .backtest import run_backtest
 
@@ -122,6 +132,10 @@ def main():
     live.add_argument('--intent', choices=('why', 'compare'), default='why')
     live.add_argument('--output', type=Path)
     live.set_defaults(handler=probe)
+
+    quality = commands.add_parser('agent-eval', help='проверить агентные сценарии на синтетике')
+    quality.add_argument('--output', type=Path)
+    quality.set_defaults(handler=agent_eval)
 
     evaluation = commands.add_parser('backtest', help='воспроизвести протокол Excel v5')
     evaluation.add_argument('--xlsx', type=Path, required=True)

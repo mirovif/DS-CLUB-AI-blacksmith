@@ -23,6 +23,14 @@ class ModelResult:
     selection: dict | None
     usage: list[dict | None]
     status: str = 'ok'
+    tool_trace: list[dict] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Completion:
+    message: dict | None
+    usage: dict | None
+    status: str = 'ok'
 
 
 def allowed_templates(intent, facts):
@@ -93,45 +101,54 @@ class ChatCompletions:
     key: str = field(repr=False)
     timeout: float = 15.0
 
-    def __call__(self, facts, intent):
-        prompt = {'intent': intent, 'facts': facts, 'templates': allowed_templates(intent, facts)}
+    def complete(self, messages, *, tools=None, timeout=None):
+        options = {'tools': tools, 'tool_choice': 'auto'} if tools else {
+            'response_format': {'type': 'json_object'},
+        }
         request = urllib.request.Request(
             f'{self.base_url.rstrip("/")}/chat/completions',
             data=json.dumps({
                 'model': self.model,
-                'messages': [
-                    {'role': 'system', 'content': (
-                        'Select a supplied template based on the facts and intent. Prefer why_compact '
-                        'for a short self-explanatory fact, and compare_by_price when the price '
-                        'differences aid comparison. Return a JSON object with template_id and '
-                        'evidence_ids (all fact IDs in order). Do not output natural language.'
-                    )},
-                    {'role': 'user', 'content': json.dumps(prompt, ensure_ascii=False)},
-                ],
+                'messages': messages,
                 'max_tokens': 768,
-                'response_format': {'type': 'json_object'},
+                **options,
             }, ensure_ascii=False).encode(),
             headers={'Authorization': f'Bearer {self.key}', 'Content-Type': 'application/json'},
             method='POST',
         )
         try:
             opener = urllib.request.build_opener(NoRedirect())
-            with opener.open(request, timeout=self.timeout) as response:
+            with opener.open(request, timeout=self.timeout if timeout is None else timeout) as response:
                 payload = json.load(response)
         except urllib.error.HTTPError as error:
-            return ModelResult(None, [None], f'http_{error.code}')
+            return Completion(None, None, f'http_{error.code}')
         except TimeoutError:
-            return ModelResult(None, [None], 'llm_timeout')
+            return Completion(None, None, 'llm_timeout')
         except (OSError, ValueError, HTTPException):
-            return ModelResult(None, [None], 'model_transport_error')
+            return Completion(None, None, 'model_transport_error')
         if not isinstance(payload, dict):
-            return ModelResult(None, [None], 'invalid_response')
-        usage = [payload.get('usage')]
+            return Completion(None, None, 'invalid_response')
+        usage = payload.get('usage')
         try:
-            selection = json.loads(payload['choices'][0]['message']['content'])
+            message = payload['choices'][0]['message']
+        except (KeyError, IndexError, TypeError):
+            return Completion(None, usage, 'invalid_response')
+        return Completion(message, usage) if isinstance(message, dict) else Completion(None, usage, 'invalid_response')
+
+    def __call__(self, facts, intent):
+        prompt = {'intent': intent, 'facts': facts, 'templates': allowed_templates(intent, facts)}
+        reply = self.complete([
+            {'role': 'system', 'content': ('Select an allowed template and return a JSON object with '
+                                           'template_id and evidence_ids, all fact IDs in given order.')},
+            {'role': 'user', 'content': json.dumps(prompt, ensure_ascii=False)},
+        ])
+        if reply.status != 'ok':
+            return ModelResult(None, [reply.usage], reply.status)
+        try:
+            selection = json.loads(reply.message['content'])
         except (KeyError, IndexError, TypeError, ValueError):
-            return ModelResult(None, usage, 'invalid_response')
-        return ModelResult(selection, usage)
+            return ModelResult(None, [reply.usage], 'invalid_response')
+        return ModelResult(selection, [reply.usage])
 
 
 def explain(cards, intent, *, model=None, tariff=None):
@@ -139,7 +156,8 @@ def explain(cards, intent, *, model=None, tariff=None):
     cards = cards[:1] if intent == 'why' else cards[:3]
     facts = [
         {'id': f'{card["offer_id"]}:{card["version"]}', 'label': card['name'],
-         'fact': card['fact'], 'amount': card['amount'], 'currency': card['currency']}
+         'fact': card['fact'], 'amount': card['amount'], 'currency': card['currency'],
+         'checked_at': card['checked_at'], 'source_url': card.get('source_url')}
         for card in cards
     ]
     outcome = ModelResult(None, [], 'template_only')
@@ -181,4 +199,5 @@ def explain(cards, intent, *, model=None, tariff=None):
         'template_id': template,
         'usage': outcome.usage,
         'evidence_ids': identifiers,
+        'tool_trace': outcome.tool_trace,
     }
