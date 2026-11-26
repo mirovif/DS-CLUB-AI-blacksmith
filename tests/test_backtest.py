@@ -5,6 +5,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from softline.backtest import load_sales, run_backtest
+from softline.purchases import load_purchase_data
 
 
 SHEET_NAMESPACE = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -49,7 +50,9 @@ def sample_book(path, sales, profiles):
           <Relationship Id="rId2" Type="{relationship}/worksheet" Target="worksheets/sheet2.xml"/>
         </Relationships>""")
         workbook.writestr("xl/worksheets/sheet1.xml", sheet_xml([SALE_COLUMNS, *sales]))
-        workbook.writestr("xl/worksheets/sheet2.xml", sheet_xml([("client_id", "client_group", "lk_access"), *profiles]))
+        workbook.writestr("xl/worksheets/sheet2.xml", sheet_xml([
+            ("client_id", "client_group", "lk_access", "client_type", "industry", "segment"), *profiles,
+        ]))
     return path
 
 
@@ -65,6 +68,38 @@ class BacktestTests(unittest.TestCase):
             "order_id": "o1", "client_id": "u1", "order_week": "2026-08-31", "item_id": "x",
             "sku": "SKU-x", "item_name": "Товар x", "product_group": "suite",
         }])
+
+    def test_load_purchase_data_preserves_unknown_profile_fields_and_item_aliases(self):
+        sample_book(self.path, [
+            ("o1", "u1", "2026-08-03", "a", None, "Альфа", "family"),
+            ("o2", "u2", "2026-08-31", "a", "SKU-A", "Альфа 2026", "family"),
+        ], [
+            ("u1", "B2C", "нет", "ФЛ"),
+            ("u2", "B2B", "да", "ИП", None, "small"),
+        ])
+        data = load_purchase_data(self.path)
+        self.assertIsNone(data.profiles["u1"]["industry"])
+        self.assertEqual(data.profiles["u2"]["segment"], "small")
+        self.assertEqual(data.profiles["u2"]["client_type"], "ИП")
+        self.assertEqual(data.items["a"], {
+            "item_id": "a", "sku": "SKU-A", "product_group": "family", "names": ["Альфа", "Альфа 2026"],
+        })
+
+    def test_final_test_targets_cannot_change_history_validation(self):
+        training = [
+            purchase("u1-anchor", "u1", "2026-07-20", "anchor"),
+            purchase("u2-anchor", "u2", "2026-07-20", "anchor"),
+            purchase("u2-other", "u2", "2026-07-27", "x"),
+            purchase("validation-target", "u1", "2026-08-10", "x"),
+        ]
+        profiles = [(client, "B2B", "false") for client in ("u1", "u2")]
+        sample_book(self.path, training, profiles)
+        before = run_backtest(self.path)
+        sample_book(self.path, training + [purchase("test-target", "u1", "2026-09-07", "future")], profiles)
+        after = run_backtest(self.path)
+        self.assertEqual(before["history_validation"], after["history_validation"])
+        self.assertEqual(after["cohorts"]["A"]["all"]["clients"], 1)
+        self.assertEqual(after["cohorts"]["A"]["all"]["methods"]["history_only"]["candidate_recall_pct"], 0)
 
     def test_train_includes_boundary_week_and_keeps_rows_without_lk_access(self):
         sample_book(self.path, [
@@ -122,6 +157,8 @@ class BacktestTests(unittest.TestCase):
         self.assertEqual(segments["B2B"]["methods"]["copurchase"]["precision_at_3_pct"], 66.67)
         self.assertEqual(segments["B2C"]["methods"]["copurchase"]["precision_at_3_pct"], 33.33)
         self.assertEqual(segments["all"]["methods"]["copurchase"]["variant_share_pct"], 33.3)
+        self.assertEqual(segments["all"]["methods"]["copurchase"]["hits_by_product_group"]["family"],
+                         {"variant_hits": 1, "new_product_hits": 0})
 
     def test_historical_catalog_candidate_needs_no_available_offer(self):
         sample_book(self.path, [
