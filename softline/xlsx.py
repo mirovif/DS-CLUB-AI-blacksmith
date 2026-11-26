@@ -9,7 +9,7 @@ def _text(element):
     return "".join(node.text or "" for node in element.iterfind(".//{*}t"))
 
 
-def _read_rows(archive, target, shared_strings, columns):
+def _read_rows(archive, target, shared_strings, columns, optional_columns):
     sheet = ET.fromstring(archive.read(target))
     headers = {}
     for index, row in enumerate(sheet.iterfind("./{*}sheetData/{*}row")):
@@ -28,12 +28,12 @@ def _read_rows(archive, target, shared_strings, columns):
             if missing:
                 raise ValueError(f"Required XLSX columns missing: {', '.join(sorted(missing))}")
         elif any(value is not None and value != "" for value in cells.values()):
-            yield {name: cells.get(headers[name]) or "" for name in columns}
+            yield {name: cells.get(headers.get(name)) or "" for name in (*columns, *optional_columns)}
     if not headers:
         raise ValueError("XLSX sheet is missing its header row")
 
 
-def read_workbook(path, sheets):
+def read_workbook(path, sheets, *, optional_columns=None):
     """Return selected rows keyed by column names, including sparse cell references."""
     with ZipFile(path) as archive:
         workbook = ET.fromstring(archive.read("xl/workbook.xml"))
@@ -56,5 +56,6 @@ def read_workbook(path, sheets):
         for name, columns in sheets.items():
             if name not in sheet_targets:
                 raise ValueError(f"Required XLSX sheet missing: {name}")
-            result[name] = list(_read_rows(archive, sheet_targets[name], shared_strings, columns))
+            optional = (optional_columns or {}).get(name, ())
+            result[name] = list(_read_rows(archive, sheet_targets[name], shared_strings, columns, optional))
         return result
