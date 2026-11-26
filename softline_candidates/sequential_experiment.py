@@ -105,7 +105,7 @@ def summarize(requests: list[Request], ranked: Sequence[tuple[str, ...]]) -> Met
     )
 
 
-def evaluate(split: Split, validation: Validation, *, fixed: bool):
+def prepare_requests(split: Split, validation: Validation):
     history = {client: set().union(*weeks.values()) for client, weeks in split.weeks_by_client.items()}
     popularity = Counter(item for items in history.values() for item in items)
     copurchase = defaultdict(Counter)
@@ -139,6 +139,22 @@ def evaluate(split: Split, validation: Validation, *, fixed: bool):
     }
     if not all(cohorts.values()):
         raise ValueError("Expected nonempty overall and B2B single-item validation cohorts")
+    def order_with_transitions(requests, index):
+        orders = {}
+        for req in requests:
+            context = req.context
+            if context.history in orders:
+                continue
+            pool = allowed(context, (*co_neighbors(context), *index.neighbors(context.history)))
+            orders[context.history] = (purchase_item_order(pool, popularity, SEQUENTIAL_PURCHASE),
+                                       hybrid_item_order(pool, popularity))
+        return orders
+
+    return cohorts, order_with_transitions
+
+
+def evaluate(split: Split, validation: Validation, *, fixed: bool):
+    cohorts, order_with_transitions = prepare_requests(split, validation)
     if fixed:
         index = fit_sequential(split.weeks_by_client, validation.fit_end)
         mature = index.mature_anchors
@@ -152,14 +168,7 @@ def evaluate(split: Split, validation: Validation, *, fixed: bool):
     rows = []
     for window, support, index in variants:
         pair_count = sum(map(len, index.counts.values()))
-        orders = {}
-        for req in requests:
-            context = req.context
-            if context.history in orders:
-                continue
-            pool = allowed(context, (*co_neighbors(context), *index.neighbors(context.history)))
-            orders[context.history] = (purchase_item_order(pool, popularity, SEQUENTIAL_PURCHASE),
-                                       hybrid_item_order(pool, popularity))
+        orders = order_with_transitions(cohorts["Все"], index)
         for label, reqs in cohorts.items():
             seq, combined = zip(*(orders[req.context.history] for req in reqs), strict=True)
             rows.append((label, window, support, pair_count, summarize(reqs, seq), summarize(reqs, combined)))

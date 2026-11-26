@@ -18,7 +18,7 @@ import xml.etree.ElementTree as ET
 
 from . import CandidateService, Context, Neighbor, TRAIN_END
 from .catalog import CatalogSnapshot, FEED_URL, MOSCOW, SalesItem
-from .rules import CATALOG_RULES
+from .rules import CATALOG_RULES, RUTOKEN_RULES
 
 BACKTEST_AS_OF = datetime(2026, 9, 7, tzinfo=MOSCOW)
 MODES = ("История", "Каталог", "История + каталог")
@@ -221,14 +221,14 @@ def report_cohorts(baseline: dict, results: dict[str, ClientResult], snapshot: C
 def audit_rules(snapshot: CatalogSnapshot, demo_as_of: datetime) -> None:
     """Probe each selector with real targets and two new, equivalent synthetic offers."""
     anchor = next(item for item in snapshot.sales.values()
-                  if CATALOG_RULES[0].anchor_names[0] in item.names())
+                  if RUTOKEN_RULES[0].anchor_names[0] in item.names())
     synthetic_anchor = SalesItem("synthetic-anchor", "", anchor.name, "synthetic-group")
     print("## Аудит четырёх правил\n")
     print("Поиск — точное нормализованное совпадение пары «вендор + название». "
           "В синтетическом фиде добавлены два доступных оффера с новой идентичностью и одинаковыми "
           "характеристиками. У второго к названию добавлено «Электронный каталог».\n")
     rows = []
-    for rule in CATALOG_RULES:
+    for rule in RUTOKEN_RULES:
         service = CandidateService((rule,))
         attrs = {name: allowed[0] for name, allowed in rule.requirements.items()}
         real_context = Context((anchor.item_id,), "B2B", "ЮЛ",
@@ -271,7 +271,7 @@ def audit_rules(snapshot: CatalogSnapshot, demo_as_of: datetime) -> None:
            "Реальный оффер с заданной совместимостью", "Связано с item_id", "Новый ID, точное имя",
            "То же по параметрам, другое имя"), rows)
     if snapshot.snapshot_at > BACKTEST_AS_OF:
-        rule = CATALOG_RULES[0]
+        rule = RUTOKEN_RULES[0]
         attrs = {name: allowed[0] for name, allowed in rule.requirements.items()}
         context = Context((anchor.item_id,), "B2B", "ЮЛ", anchor_attributes={anchor.item_id: attrs})
         result = CandidateService((rule,)).build_candidates(context, (), snapshot, "demo", as_of=demo_as_of)
@@ -280,8 +280,8 @@ def audit_rules(snapshot: CatalogSnapshot, demo_as_of: datetime) -> None:
             earlier = CandidateService((rule,)).check_offer(offer_id, context, snapshot, as_of=BACKTEST_AS_OF)
             print(f"Проверка даты на оффере `{offer_id}`. При запросе на {BACKTEST_AS_OF.date()} "
                   f"ноябрьский снимок даёт `{earlier['reason_code']}`.\n")
-    print(f"Источник факта — [модели и разъёмы]({CATALOG_RULES[0].source_url}) и "
-          f"[условия работы с CSP]({CATALOG_RULES[0].supporting_urls[0]}). "
+    print(f"Источник факта — [модели и разъёмы]({RUTOKEN_RULES[0].source_url}) и "
+          f"[условия работы с CSP]({RUTOKEN_RULES[0].supporting_urls[0]}). "
           f"[Источник цены и наличия]({FEED_URL}).\n")
 
 

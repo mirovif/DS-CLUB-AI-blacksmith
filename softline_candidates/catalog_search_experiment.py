@@ -2,12 +2,10 @@
 from __future__ import annotations
 
 import argparse
-from collections import Counter
 from dataclasses import replace
 from datetime import datetime
 from hashlib import file_digest
 from html import unescape
-from math import log, sqrt
 from pathlib import Path
 import re
 
@@ -15,6 +13,7 @@ from . import CandidateService, Context
 from .catalog import CatalogSnapshot, FEED_URL, MOSCOW, Offer, normalize_name
 from .evaluate import table
 from .rules import CATALOG_RULES
+from .text_search import LocalE5, TfidfIndex, reciprocal_rank_fusion
 
 RULE = next(rule for rule in CATALOG_RULES if rule.rule_id.endswith("slim-c-фсб"))
 FAMILY_GROUP = "426903"
@@ -52,55 +51,15 @@ def document(offer: Offer) -> str:
     return f"{offer.name} {clean_html(offer.description)}".strip()
 
 
-def terms(text: str) -> Counter:
-    normalized = normalize_name(text)
-    words = Counter(f"w:{word}" for word in normalized.split())
-    for size in (3, 4, 5):
-        words.update(f"c:{normalized[start:start + size]}" for start in range(len(normalized) - size + 1))
-    return words
-
-
-def tfidf_ranks(docs: dict[str, str]) -> list[str]:
-    counts = {offer_id: terms(text) for offer_id, text in docs.items()}
-    df = Counter(term for term_counts in counts.values() for term in term_counts)
-    idf = {term: log((1 + len(counts)) / (1 + freq)) + 1 for term, freq in df.items()}
-
-    def vector(term_counts):
-        weighted = {term: (1 + log(count)) * idf[term] for term, count in term_counts.items() if term in idf}
-        magnitude = sqrt(sum(weight * weight for weight in weighted.values()))
-        return {term: weight / magnitude for term, weight in weighted.items()}
-
-    query = vector(terms(QUERY))
-    scores = {offer_id: sum(query.get(term, 0) * weight for term, weight in vector(doc).items())
-              for offer_id, doc in counts.items()}
-    return sorted(scores, key=lambda offer_id: (-scores[offer_id], offer_id))
+def tfidf_ranks(docs: dict[str, str], query_text: str = QUERY) -> list[str]:
+    scores = TfidfIndex(docs).scores(query_text)
+    return sorted(docs, key=lambda offer_id: (-scores.get(offer_id, 0), offer_id))
 
 
 def embedding_scores(docs: dict[str, str], model: Path, tokenizer_path: Path) -> dict[str, float]:
-    import numpy as np
-    import onnxruntime as ort
-    from tokenizers import Tokenizer
-
-    tokenizer = Tokenizer.from_file(str(tokenizer_path))
-    tokenizer.enable_truncation(max_length=512)
-    tokenizer.enable_padding(pad_id=1, pad_token="<pad>")
-    inputs = [f"query: {QUERY}", *(f"passage: {text}" for text in docs.values())]
-    encoded = tokenizer.encode_batch(inputs)
-    arrays = {
-        "input_ids": np.asarray([row.ids for row in encoded], dtype=np.int64),
-        "attention_mask": np.asarray([row.attention_mask for row in encoded], dtype=np.int64),
-        "token_type_ids": np.asarray([row.type_ids for row in encoded], dtype=np.int64),
-    }
-    options = ort.SessionOptions()
-    options.intra_op_num_threads = 2
-    session = ort.InferenceSession(str(model), sess_options=options, providers=["CPUExecutionProvider"])
-    state, = session.run(["last_hidden_state"], {inp.name: arrays[inp.name] for inp in session.get_inputs()})
-    mask = arrays["attention_mask"][..., None]
-    vectors = (state * mask).sum(axis=1) / mask.sum(axis=1)
-    vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
+    texts = [f"query: {QUERY}", *(f"passage: {text}" for text in docs.values())]
+    vectors = LocalE5(model, tokenizer_path).encode(texts)
     scores = vectors[1:] @ vectors[0]
-    if not np.isfinite(scores).all():
-        raise ValueError("Non-finite local embedding scores")
     return dict(zip(docs, scores.tolist(), strict=True))
 
 
@@ -108,11 +67,7 @@ def rank_methods(offers: list[Offer], embedding: dict[str, float]) -> dict[str, 
     exact = sorted(offer.offer_id for offer in offers if normalize_name(offer.name) == normalize_name(RULE.target_name))
     lexical = tfidf_ranks({offer.offer_id: document(offer) for offer in offers})
     semantic = sorted(lexical, key=lambda offer_id: (-embedding[offer_id], offer_id))
-    scores = Counter()
-    for order in (lexical, semantic):
-        for rank, offer_id in enumerate(order, 1):
-            scores[offer_id] += 1 / (60 + rank)
-    merged = sorted(scores, key=lambda offer_id: (-scores[offer_id], offer_id))
+    merged = reciprocal_rank_fusion(lexical, semantic)
     return {key: order[:LIMIT] for key, order in zip(("Точное", "TF-IDF", "E5", "TF-IDF + E5"),
                                                     (exact, lexical, semantic, merged), strict=True)}
 

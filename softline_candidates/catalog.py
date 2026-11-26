@@ -74,6 +74,17 @@ class Offer:
     oldprice: Decimal | None
     group_id: str = ""
 
+    def attributes(self, field_name: str) -> tuple[str, ...]:
+        if field_name == "vendor_code":
+            return (self.vendor_code,) if self.vendor_code else ()
+        if field_name == "Платформа":
+            # Mindbox has a labeled platform list in descriptions when no structured field exists.
+            values = self.params.get(field_name, ())
+            if not values:
+                values = tuple(re.findall(r"(?:^|•)\s*Платформа:\s*([^•\n]+)", self.description))
+            return tuple(part.strip() for value in values for part in value.split("/") if part.strip())
+        return self.params.get(field_name, ())
+
 
 @dataclass(frozen=True)
 class Match:

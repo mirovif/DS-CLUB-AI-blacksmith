@@ -34,7 +34,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Iterable, Literal
 
-from .catalog import CatalogSnapshot, MOSCOW, Offer, normalize_name
+from .catalog import CatalogSnapshot, MOSCOW, Offer, normalize_name, normalize_sku
 
 TRAIN_END = date(2026, 8, 31)
 
@@ -74,6 +74,9 @@ class Rule:
     requirements: dict[str, tuple[str, ...]] = field(default_factory=dict)
     backtest_enabled: bool = False
     supporting_urls: tuple[str, ...] = ()
+    anchor_skus: tuple[str, ...] = ()
+    target_group_id: str = ""
+    offer_requirements: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     def __post_init__(self):
         has_offer_key = bool(self.target_vendor and self.target_name)
@@ -86,10 +89,17 @@ class Rule:
         if self.relation_type in {"dependent_addon", "support", "replacement"} and not self.requirements:
             raise ValueError("This relation requires explicit compatibility or eligibility conditions")
         if any(not key or not values or any(not normalize_name(value) for value in values)
-               for key, values in self.requirements.items()):
+               for key, values in (*self.requirements.items(), *self.offer_requirements.items())):
             raise ValueError("Rule conditions require concrete values")
+        if (self.target_group_id or self.offer_requirements) and not has_offer_key:
+            raise ValueError("Offer scope and requirements need a catalog target")
         if self.backtest_enabled and (not self.target_item_id or self.verified_on > TRAIN_END):
             raise ValueError("Backtest rules require a historical item ID and verification by the train cutoff")
+
+    def in_offer_scope(self, offer: Offer) -> bool:
+        return normalize_name(offer.vendor) == normalize_name(self.target_vendor) and (
+            not self.target_group_id or offer.group_id == self.target_group_id
+        )
 
 
 BUYER_PARAMS = {
@@ -234,13 +244,18 @@ class CandidateService:
                     continue
                 if rule.verified_on > checked_at.astimezone(MOSCOW).date():
                     continue
-                path = self._rule_evidence(context, anchor, rule)
+                if rule.anchor_skus and normalize_sku(snapshot.sales[anchor].sku) not in {
+                    normalize_sku(sku) for sku in rule.anchor_skus
+                }:
+                    continue
                 if rule.target_item_id:
-                    yield ("item_id", rule.target_item_id), path
+                    yield ("item_id", rule.target_item_id), self._rule_evidence(context, anchor, rule)
                 else:
                     key = (normalize_name(rule.target_vendor), normalize_name(rule.target_name))
                     for offer_id in snapshot.by_identity.get(key, ()):
-                        yield ("offer_id", offer_id), path
+                        offer = snapshot.offers[offer_id]
+                        if rule.in_offer_scope(offer):
+                            yield ("offer_id", offer_id), self._offer_evidence(context, anchor, rule, offer)
 
     @staticmethod
     def _rule_evidence(context: Context, anchor: str, rule: Rule) -> dict:
@@ -262,6 +277,32 @@ class CandidateService:
             "conditions": rule.requirements, "missing_conditions": missing,
             "mismatched_conditions": mismatched,
         }
+
+    @staticmethod
+    def _offer_evidence(context: Context, anchor: str, rule: Rule, offer: Offer) -> dict:
+        path = CandidateService._rule_evidence(context, anchor, rule)
+        if not rule.offer_requirements:
+            return path
+        verified = {}
+        for name, expected in rule.offer_requirements.items():
+            facts = offer.attributes(name)
+            actual = {normalize_name(value) for value in facts} - UNKNOWN_PARAMS - {""}
+            approved_values = {normalize_name(value) for value in expected}
+            if not actual:
+                path["missing_conditions"].append(f"offer.{name}")
+            elif actual.isdisjoint(approved_values):
+                path["mismatched_conditions"].append(f"offer.{name}")
+            else:
+                verified[name] = tuple(value for value in facts if normalize_name(value) in approved_values)
+        if path["mismatched_conditions"]:
+            path["compatibility"] = "incompatible"
+        elif path["missing_conditions"]:
+            path["compatibility"] = "unknown_compatibility"
+        else:
+            path["compatibility"] = "confirmed"
+            path["verified_offer_attributes"] = verified
+            path["offer_conditions"] = rule.offer_requirements
+        return path
 
     @staticmethod
     def _relation_error(evidence, *, allow_historical=False):
