@@ -44,3 +44,15 @@ alternatives = service.get_alternatives(offer_ref, context, snapshot, as_of=AS_O
 Каждый `Neighbor` связывает купленный `anchor_item_id` с целевым `item_id`. Для co-purchase `score` — число совместных корзин, для последовательных покупок — число уникальных клиентов, поддержавших пару. `fit_sequential(weeks_by_client, cutoff).neighbors(context.history)` из `softline_candidates.sequential` формирует такие записи. `select_top20` применяет чередование двух исторических источников к пулу бэктеста перед ранжированием.
 
 `build_candidates` возвращает `candidates`, `excluded` и `diagnostics`. В бэктесте идентификатором служит `item_id` из продаж. В демо карточка использует `offer_id`, а `item_id` может отсутствовать. В карточке есть основания, `snapshot_id`, время проверки, цена и валюта. Изменение цены даёт статус `price_changed`, исключение — `reason_code`. Для объяснения backend проверяет права и передаёт актуальный снимок. `get_alternatives` возвращает другие допущенные офферы для того же контекста.
+
+## Второе каталожное семейство
+
+Правило Windows 11 Pro → Kaspersky Standard использует тот же вызов `build_candidates`. Пример профиля с подтверждёнными атрибутами доступен в `second_catalog_experiment.demo_context()`. Правило проверяет артикул якоря, семейство оффера, поддерживаемую платформу и параметры лицензии. Ограничения покупателя, цена и наличие проверяются общим фильтром.
+
+Локальный эксперимент сравнивает точное название и TF‑IDF при K=4. Потребуются локальный Excel v5, снимок Mindbox и `openpyxl`. Флаг `--select-only` воспроизводит проверку выбранной пары. Без флага скрипт добавляет сравнение поисков и проверку обычного вызова API.
+
+```bash
+python3 -B -m softline_candidates.second_catalog_experiment \
+  --workbook "../Датасет_Рекомендации_ЛК_v5.xlsx" \
+  --feed ../data/Mindbox.yml.gz
+```
