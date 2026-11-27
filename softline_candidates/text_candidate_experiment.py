@@ -20,12 +20,15 @@ FUSED = "История + TF-IDF + E5"
 HISTORICAL_SLOTS = 3
 
 
-def merge_with_text(history: tuple[str, ...], text: list[str]) -> list[str]:
-    """Take three unique historical IDs then one textual ID, with a shared limit."""
-    streams = deque(((iter(history), HISTORICAL_SLOTS), (iter(text), 1)))
+def merge_with_text(history: tuple[str, ...], text: list[str], *,
+                    historical_slots: int = HISTORICAL_SLOTS, limit: int | None = LIMIT) -> list[str]:
+    """Alternate unique IDs with the given history quota and an optional total limit."""
+    if historical_slots < 1 or (limit is not None and limit < 0):
+        raise ValueError("Invalid retrieval quota or limit")
+    streams = deque(((iter(history), historical_slots), (iter(text), 1)))
     selected = []
     seen = set()
-    while streams and len(selected) < LIMIT:
+    while streams and (limit is None or len(selected) < limit):
         stream, quota = streams.popleft()
         added = 0
         for item in stream:
@@ -34,7 +37,7 @@ def merge_with_text(history: tuple[str, ...], text: list[str]) -> list[str]:
             seen.add(item)
             selected.append(item)
             added += 1
-            if added == quota or len(selected) == LIMIT:
+            if added == quota or len(selected) == limit:
                 streams.append((stream, quota))
                 break
     return selected

@@ -9,7 +9,7 @@ from softline.ranking import purchase_neighbors, rank_candidates
 from . import CandidateService, Context, Neighbor, TEXT_SOURCE
 from .catalog import CatalogSnapshot
 from .sequential import CO_PURCHASE, LIMIT, hybrid_item_order
-from .text_candidate_experiment import merge_with_text
+from .text_candidate_experiment import HISTORICAL_SLOTS, merge_with_text
 from .text_search import TfidfIndex
 
 HISTORY_PARAMETERS = MappingProxyType({"history_weight": 1, "smoothing": 10, "sequence_weight": 0})
@@ -44,7 +44,9 @@ class TitleNeighbors:
                 for item in selected for anchor, scores in per_anchor.items() if item in scores]
 
 
-def _top20_retrieval(candidates: list[dict], popularity) -> list[dict]:
+def assemble_retrieval_pool(candidates: list[dict], popularity, *,
+                            historical_slots: int = HISTORICAL_SLOTS, limit: int | None = LIMIT) -> list[dict]:
+    """Assemble an admitted historical pool with the default 3:1 / K=20 policy."""
     by_item = {candidate["item_id"]: candidate for candidate in candidates}
     historical = hybrid_item_order(candidates, popularity)
     text_scores = {
@@ -52,11 +54,11 @@ def _top20_retrieval(candidates: list[dict], popularity) -> list[dict]:
         for item, row in by_item.items() if row["text_signals"]
     }
     text = sorted(text_scores, key=lambda item: (-text_scores[item], item))
-    ordered = merge_with_text(historical, text)
+    ordered = merge_with_text(historical, text, historical_slots=historical_slots, limit=limit)
     selected = set(ordered)
     # Keep eligible non-retrieval rules when using the adapter outside this measurement.
     ordered += [item for item in by_item if item not in selected and item not in historical and item not in text_scores]
-    return [by_item[item] for item in ordered[:LIMIT]]
+    return [by_item[item] for item in ordered[:limit]]
 
 
 def _storefront_card(candidate: dict) -> dict:
@@ -73,6 +75,14 @@ def _storefront_card(candidate: dict) -> dict:
     }
 
 
+def rank_admitted(context: Context, pool: list[dict], mode: str, purchase_index=None) -> list[dict]:
+    """Pass the admitted candidates to the unchanged team ranker."""
+    rank_context = {"purchases": [{"item_id": item} for item in context.history]}
+    ranked = rank_candidates(rank_context, pool, purchase_index,
+                             **(HISTORY_PARAMETERS if mode == "backtest" else {}))
+    return [_storefront_card(row) for row in ranked] if mode == "demo" else ranked
+
+
 def build_and_rank(service: CandidateService, context: Context, neighbors: Iterable[Neighbor],
                    snapshot: CatalogSnapshot, mode: str, *, as_of, purchase_index=None,
                    limit_retrieval: bool = False) -> dict:
@@ -82,9 +92,5 @@ def build_and_rank(service: CandidateService, context: Context, neighbors: Itera
     if limit_retrieval:
         if mode != "backtest":
             raise ValueError("The retrieval limit is defined for the historical experiment only")
-        pool = _top20_retrieval(pool, purchase_index.popularity if purchase_index is not None else {})
-    rank_context = {"purchases": [{"item_id": item} for item in context.history]}
-    ranked = rank_candidates(rank_context, pool, purchase_index,
-                             **(HISTORY_PARAMETERS if mode == "backtest" else {}))
-    cards = [_storefront_card(row) for row in ranked] if mode == "demo" else ranked
-    return result | {"ranker_pool": pool, "cards": cards}
+        pool = assemble_retrieval_pool(pool, purchase_index.popularity if purchase_index is not None else {})
+    return result | {"ranker_pool": pool, "cards": rank_admitted(context, pool, mode, purchase_index)}
