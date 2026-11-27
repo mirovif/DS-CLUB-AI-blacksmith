@@ -13,8 +13,8 @@ from softline.ranking import TOP_K
 from . import CandidateService, Context
 from .catalog import CatalogSnapshot, MOSCOW
 from .evaluate import pct, pool_size, table
-from .integration_experiment import cohort_split, fit_sources, sales_items
-from .ranking_adapter import HISTORY_PARAMETERS, assemble_retrieval_pool, basket_neighbors, rank_admitted
+from .integration_experiment import cohort_split, sales_items
+from .ranking_adapter import HISTORY_PARAMETERS, assemble_retrieval_pool, basket_neighbors, rank_admitted, fit_retrieval_sources
 from .sequential_experiment import INITIAL, SECOND
 
 POLICIES = (
@@ -51,7 +51,7 @@ def evaluate(data, snapshot, validation):
     index = PurchaseIndex.from_sales(data.sales, cutoff)
     targets = _targets(data.sales, index.history, start, end)
     cohorts = cohort_split(targets, index.history, data.profiles)
-    sequential, text = fit_sources(data.sales, cutoff)
+    sequential, text = fit_retrieval_sources(data.sales, cutoff)
     service = CandidateService(())
     as_of = datetime.fromisoformat(start).replace(tzinfo=MOSCOW)
     results = {label: {} for label, _, _ in POLICIES}

@@ -12,8 +12,8 @@ from softline.ranking import TOP_K
 from . import CandidateService, Context
 from .catalog import CatalogSnapshot, MOSCOW
 from .evaluate import pct, table
-from .integration_experiment import cohort_split, fit_sources, sales_items
-from .ranking_adapter import assemble_retrieval_pool, basket_neighbors, rank_admitted
+from .integration_experiment import cohort_split, sales_items
+from .ranking_adapter import assemble_retrieval_pool, basket_neighbors, rank_admitted, fit_retrieval_sources
 from .sequential_experiment import INITIAL, SECOND
 from .text_reranking import RankFeature, rank_with_text, ranking_features
 
@@ -49,7 +49,7 @@ class Request:
 def fit_ranking_sources(sales, cutoff):
     train_sales = [row for row in sales if row["order_week"] <= cutoff]
     index = PurchaseIndex.from_sales(train_sales, cutoff)
-    sequence, text = fit_sources(train_sales, cutoff)
+    sequence, text = fit_retrieval_sources(train_sales, cutoff)
     return index, sequence, text
 
 

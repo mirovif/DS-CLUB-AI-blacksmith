@@ -1,7 +1,6 @@
 """Run the catalog/ranker smoke test and frozen v5 candidate-source ablation."""
 
 import argparse
-from collections import defaultdict
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -13,10 +12,10 @@ from softline.purchases import PurchaseIndex, load_purchase_data
 from . import CandidateService, Context, Neighbor, TEXT_SOURCE, TRAIN_END
 from .catalog import CatalogSnapshot, FEED_URL, MOSCOW, SalesItem
 from .evaluate import run_official_baseline, table
-from .ranking_adapter import HISTORY_PARAMETERS, TitleNeighbors, basket_neighbors, build_and_rank
+from .ranking_adapter import HISTORY_PARAMETERS, basket_neighbors, build_and_rank, fit_retrieval_sources
 from .rules import CATALOG_RULES, WINDOWS_SKU
 from .second_catalog_experiment import demo_context
-from .sequential import LIMIT, fit_sequential
+from .sequential import LIMIT
 from .sequential_experiment import INITIAL, SECOND
 
 METHODS = ("Co-purchase", "+ переходы", "+ переходы + TF-IDF")
@@ -40,24 +39,12 @@ def cohort_split(targets, history, profiles):
     }
 
 
-def fit_sources(sales, cutoff):
-    weeks_by_client = defaultdict(lambda: defaultdict(set))
-    titles = {}
-    for row in sales:
-        if row["order_week"] <= cutoff:
-            item = row["item_id"]
-            week = datetime.fromisoformat(row["order_week"]).date()
-            weeks_by_client[row["client_id"]][week].add(item)
-            titles.setdefault(item, row["item_name"])
-    return fit_sequential(weeks_by_client, datetime.fromisoformat(cutoff).date()), TitleNeighbors(titles)
-
-
 def compare(data, snapshot, cutoff, start, end=None):
     index = PurchaseIndex.from_sales(data.sales, cutoff)
     targets = _targets(data.sales, index.history, start, end)
     cohorts = cohort_split(targets, index.history, data.profiles)
     groups = {item_id: item["product_group"] for item_id, item in data.items.items()}
-    sequence, text = fit_sources(data.sales, cutoff)
+    sequence, text = fit_retrieval_sources(data.sales, cutoff)
     no_catalog = CandidateService(())
     as_of = datetime.fromisoformat(start).replace(tzinfo=MOSCOW)
     metrics_input = {method: {} for method in METHODS}

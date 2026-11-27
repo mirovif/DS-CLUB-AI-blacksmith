@@ -8,7 +8,7 @@ from softline.ranking import rank_candidates
 
 from softline_candidates import CandidateService, Context, Neighbor, TEXT_SOURCE
 from softline_candidates.catalog import CatalogSnapshot, SalesItem
-from softline_candidates.ranking_adapter import TitleNeighbors, basket_neighbors, build_and_rank
+from softline_candidates.ranking_adapter import TitleNeighbors, basket_neighbors, build_and_rank, fit_retrieval_sources
 from softline_candidates.synthetic_demo import AS_OF, make_example
 
 
@@ -54,6 +54,41 @@ class RankingIntegrationTest(unittest.TestCase):
         self.assertEqual(rows[0].item_id, "b")
         self.assertEqual(rows[0].source, TEXT_SOURCE)
 
+    def test_public_sources_build_same_three_to_one_top20_with_both_weights(self):
+        history_ids = [f"h{i:02}" for i in range(16)]
+        text_ids = [f"t{i:02}" for i in range(6)]
+        ids = ["anchor", *history_ids, *text_ids, "future"]
+        snapshot = CatalogSnapshot(None, [SalesItem(item, "", item, item) for item in ids])
+        sales = [sale("u1", "basket", "anchor") | {"item_name": "Agent 10 seats"}]
+        sales += [sale("u1", "basket", item) | {"item_name": f"hardware{item}"} for item in history_ids]
+        sales += [sale("u2", "other", item) | {"item_name": "Agent 10 seats"} for item in text_ids]
+        sales.append(sale("u2", "future", "future") | {
+            "item_name": "Agent 10 seats", "order_week": "2026-07-13",
+        })
+        cutoff = "2026-07-06"
+        index = PurchaseIndex.from_sales(sales, cutoff)
+        transitions, title_index = fit_retrieval_sources(sales, cutoff)
+        self.assertNotIn("future", title_index.titles)
+        context = Context(("anchor",))
+        history = context.history
+        neighbors = [*basket_neighbors(index, history), *transitions.neighbors(history),
+                     *title_index.neighbors(history)]
+
+        expected = []
+        for slot, item in enumerate(text_ids[:5]):
+            expected.extend(history_ids[slot * 3:slot * 3 + 3])
+            expected.append(item)
+        for weight in (0.0, 0.20):
+            with self.subTest(weight=weight):
+                result = build_and_rank(CandidateService(()), context, neighbors, snapshot, "backtest",
+                                        as_of=AS_OF, purchase_index=index, limit_retrieval=True,
+                                        text_weight=weight)
+                self.assertEqual([row["item_id"] for row in result["ranker_pool"]], expected)
+                lexical = result["ranker_pool"][3]
+                text_signal, = lexical["text_signals"]
+                self.assertEqual(text_signal["anchor_item_id"], "anchor")
+                self.assertGreater(text_signal["score"], 0)
+
     def test_text_weight_reorders_only_the_assembled_historical_pool(self):
         history = ("anchor",)
         ids = (*history, "a", "b", "c", "d")
@@ -93,8 +128,10 @@ class RankingIntegrationTest(unittest.TestCase):
         self.assertEqual(outside_sales["feed_currency"], "RUR")
         self.assertTrue(explain([outside_sales], "why")["evidence_ids"])
         self.assertEqual(result["excluded"][0]["reason_code"], "incompatible")
-        empty = build_and_rank(service, Context(()), (), snapshot, "demo", as_of=AS_OF)
-        self.assertEqual(empty["cards"], [])
+        for weight in (0.0, 0.20):
+            empty = build_and_rank(service, Context(()), (), snapshot, "demo",
+                                   as_of=AS_OF, text_weight=weight)
+            self.assertEqual((empty["ranker_pool"], empty["cards"]), ([], []))
 
 
 if __name__ == "__main__":
