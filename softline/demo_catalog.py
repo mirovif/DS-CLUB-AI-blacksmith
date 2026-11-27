@@ -20,13 +20,15 @@ VENDOR = "Гранит"
 
 
 class DemoCatalog:
-    def __init__(self, fixture, *, training):
+    def __init__(self, fixture, *, training, extra_rules=()):
         sales, cutoff = training["sales"], training["cutoff"]
         self.purchase_index = PurchaseIndex.from_sales(sales, cutoff)
         self.transitions, self.titles = fit_retrieval_sources(sales, cutoff)
         offers = {offer["offer_id"]: offer for offer in fixture["offers"]}
+        self.review_profiles = {profile["id"]: profile for profile in fixture["profiles"]
+                                if "buyer_organization" in profile}
         items = {
-            purchase["item_id"]: SalesItem(purchase["item_id"], "", purchase["name"], "")
+            purchase["item_id"]: SalesItem(purchase["item_id"], purchase.get("sku", ""), purchase["name"], "")
             for profile in fixture["profiles"] for purchase in profile["purchases"]
         }
         items.update({offer["item_id"]: SalesItem(offer["item_id"], offer["sku"], offer["name"], "")
@@ -34,7 +36,7 @@ class DemoCatalog:
 
         # The dated fixture models a single day instead of pretending to have live prices.
         date = max(offer["checked_at"] for offer in offers.values())
-        self.as_of = datetime.fromisoformat(date)
+        self.as_of = datetime.fromisoformat(fixture.get("catalog_as_of", date))
         feed = Element("yml_catalog", date=date)
         shop = SubElement(feed, "shop")
         currencies = SubElement(shop, "currencies")
@@ -44,11 +46,16 @@ class DemoCatalog:
         for offer in offers.values():
             node = SubElement(feed_offers, "offer", id=offer["offer_id"],
                               available=str(offer["available"]).lower())
-            for tag, value in (("vendor", VENDOR), ("vendorCode", offer["sku"]), ("name", offer["name"]),
+            if "group_id" in offer:
+                node.set("group_id", offer["group_id"])
+            for tag, value in (("vendor", offer.get("vendor", VENDOR)), ("vendorCode", offer["sku"]), ("name", offer["name"]),
                                ("price", offer["amount"]), ("currencyId", offer["currency"])):
                 SubElement(node, tag).text = str(value)
             for buyer in offer["organization_types"]:
                 SubElement(node, "param", name="Пользователь").text = BUYER_PARAMS[CLIENT_TYPES[buyer]]
+            for field, values in offer.get("catalog_params", {}).items():
+                for value in values:
+                    SubElement(node, "param", name=field).text = value
         with TemporaryDirectory() as directory:
             path = Path(directory) / "demo.yml"
             ElementTree(feed).write(path, encoding="utf-8")
@@ -68,13 +75,20 @@ class DemoCatalog:
                 f"{anchor.item_id}:{offer['offer_id']}", (anchor.name,), relation, link["fact"],
                 link["source_url"], verified_on, **target, requirements=requirements, priority=link["priority"],
             ))
-        self.candidates = CandidateService(rules)
+        self.candidates = CandidateService((*rules, *extra_rules))
+
+    def context(self, profile):
+        reviewed = self.review_profiles.get(profile["id"], {})
+        facts = {item["item_id"]: item for item in reviewed.get("purchases", ())}
+        purchases = {item["item_id"]: facts.get(item["item_id"], {}) | item for item in profile["purchases"]}
+        return Context(tuple(purchases), profile["group"], CLIENT_TYPES.get(profile["organization_type"]),
+                       organization_type=reviewed.get("buyer_organization"), anchor_attributes=purchases)
 
     @staticmethod
-    def context(profile):
-        purchases = {item["item_id"]: item for item in profile["purchases"]}
-        return Context(tuple(purchases), profile["group"], CLIENT_TYPES.get(profile["organization_type"]),
-                       anchor_attributes=purchases)
+    def price_unit(snapshot, offer_id):
+        if snapshot.offers[offer_id].attributes("Единица цены") == ("address",):
+            return {"amount_unit": "address"}
+        return {}
 
     def snapshot_for(self, overrides):
         if not overrides:
@@ -99,7 +113,8 @@ class DemoCatalog:
             offer_id = card["offer_id"]
             current = overrides.get(offer_id)
             cards.append(dict(card, sku=snapshot.offers[offer_id].vendor_code,
-                              checked_at=current["checked_at"] if current else card["checked_at"]))
+                              checked_at=current["checked_at"] if current else card["checked_at"],
+                              **self.price_unit(snapshot, offer_id)))
         return {
             "cards": cards,
             "graph": build_graph(result, context.anchor_attributes, snapshot.sales),
@@ -113,8 +128,9 @@ class DemoCatalog:
     def read_offer(self, profile, overrides, card, *, evidence=False):
         offer_id = card["offer_id"]
         lookup = self.candidates.get_offer_evidence if evidence else self.candidates.check_offer
+        snapshot = self.snapshot_for(overrides)
         live = lookup(
-            offer_id, self.context(profile), self.snapshot_for(overrides), as_of=self.as_of,
+            offer_id, self.context(profile), snapshot, as_of=self.as_of,
             previous_price=(card["amount_decimal"], card["feed_currency"]),
         )
         result = {"offer_id": offer_id, "offer_status": live["status"]}
@@ -124,6 +140,7 @@ class DemoCatalog:
         if offer_id in overrides:
             current["checked_at"] = overrides[offer_id]["checked_at"]
         price = {key: current[key] for key in ("amount", "amount_decimal", "currency", "checked_at")}
+        price.update(self.price_unit(snapshot, offer_id))
         if live["status"] == "price_changed":
             return result | price | {"status": "changed"}
         if current["version"] != card["version"]:

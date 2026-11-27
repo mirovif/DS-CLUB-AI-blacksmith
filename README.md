@@ -84,6 +84,26 @@ docker compose -p softline-ollama -f compose.yaml -f compose.ollama.yaml exec -T
 Тома с базой, включая журнал, и с моделью сохраняются. Шаблонный стенд останавливается
 командой `docker compose down`.
 
+## Демо проверенных каталожных связок
+
+Дополнительный Compose-файл включает синтетические профили Office → ContentReader,
+Endpoint → защита почты и контроль Windows → Kaspersky Standard. Цены и
+характеристики трёх офферов зафиксированы на снимке 26.11.2026 18:31 МСК.
+Синтетическое время проверки — 27.11.2026 00:00 МСК. Цены относятся к снимку.
+В почтовом сценарии цена указана за один адрес, профиль содержит 10 адресов.
+
+```sh
+SOFTLINE_PORT=8772 docker compose -p softline-catalog-demo \
+  -f compose.yaml -f compose.ollama.yaml -f compose.catalog-review.yaml up --build --wait
+docker compose -p softline-catalog-demo \
+  -f compose.yaml -f compose.ollama.yaml -f compose.catalog-review.yaml exec -T ollama ollama pull qwen3:4b
+python3 -B tests/catalog_review_browser.py --base-url http://127.0.0.1:8772/
+```
+
+[ЛК демо-проверки](http://127.0.0.1:8772/) открывает профили через «Демо-режим».
+В PostgreSQL хранятся покупка и тип покупателя. Технические условия и категория
+организации заданы в синтетических профилях для воспроизводимости.
+
 ## Запасной запуск без Docker
 
 Для шаблона используйте `python3 -B -m softline serve --port 8769`.

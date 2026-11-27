@@ -1,0 +1,4 @@
+services:
+  app:
+    environment:
+      SOFTLINE_CATALOG_REVIEW: "1"

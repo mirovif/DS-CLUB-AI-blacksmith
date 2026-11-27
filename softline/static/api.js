@@ -50,6 +50,7 @@ const backend = (() => {
       sku: card.sku,
       amount: card.amount,
       currency: card.currency,
+      amountUnit: card.amount_unit === 'address' ? 'address' : null,
       reason: card.fact,
       checkedAt: card.checked_at,
       source: source(card.source_url),

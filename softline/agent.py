@@ -144,7 +144,7 @@ class ToolAgent:
                 entry = {'name': name if name in allowed_names else 'unknown_tool', 'status': result['status']}
                 if 'offer_id' in result:
                     entry.update({key: result[key] for key in ('offer_id', 'offer_status', 'amount_decimal',
-                                 'currency', 'verified_evidence_id', 'source_url', 'reason_code') if key in result})
+                                 'currency', 'amount_unit', 'verified_evidence_id', 'source_url', 'reason_code') if key in result})
                 trace.append(entry)
                 if result['status'] in ('changed', 'unavailable', 'scope_changed'):
                     return ModelResult(None, usage, result['status'], trace)

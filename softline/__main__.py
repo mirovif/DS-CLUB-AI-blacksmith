@@ -68,11 +68,11 @@ def model_settings(*, ollama=False):
     return ToolAgent(transport(base_url, model_id, key, timeout)), tariff
 
 
-def load_demo_catalog(fixture):
+def load_demo_catalog(fixture, *, extra_rules=()):
     from .demo_catalog import DemoCatalog
 
     training = json.loads((DATA / 'demo_training_sales.json').read_text(encoding='utf-8'))
-    return DemoCatalog(fixture, training=training)
+    return DemoCatalog(fixture, training=training, extra_rules=extra_rules)
 
 
 def service(live, journal=None, *, ollama=False):
@@ -82,6 +82,12 @@ def service(live, journal=None, *, ollama=False):
     if ollama and not live:
         raise ValueError('Используйте --ollama вместе с --live.')
     fixture = json.loads((DATA / 'demo.json').read_text(encoding='utf-8'))
+    extra_rules = ()
+    if os.environ.get('SOFTLINE_CATALOG_REVIEW') == '1':
+        from .catalog_review_demo import EXTENSIONS, WINDOWS_KASPERSKY_RULE, extend_fixture
+
+        fixture = extend_fixture(fixture)
+        extra_rules = (*EXTENSIONS, WINDOWS_KASPERSKY_RULE)
     model, tariff = model_settings(ollama=ollama) if live else (None, None)
     dsn = os.environ.get('DATABASE_URL')
     store = PostgresStore(dsn) if dsn else None
@@ -91,7 +97,7 @@ def service(live, journal=None, *, ollama=False):
     if journal:
         journal.parent.mkdir(parents=True, exist_ok=True)
     return DemoService(fixture, model=model, tariff=tariff, journal=journal,
-                       store=store, catalog=load_demo_catalog(fixture))
+                       store=store, catalog=load_demo_catalog(fixture, extra_rules=extra_rules))
 
 
 def emit(value, output):

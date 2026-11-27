@@ -85,6 +85,10 @@ function usageText(calls) {
   return `${input.toLocaleString('ru-RU')} токенов на входе · ${output.toLocaleString('ru-RU')} на выходе`;
 }
 
+function offerPrice(offer) {
+  return money(offer.amount, offer.currency) + (offer.amountUnit === 'address' ? ' за адрес' : '');
+}
+
 function money(amount, currency, maximumFractionDigits = 2) {
   if (!Number.isFinite(amount) || !/^[A-Z]{3}$/.test(currency)) return 'Не указана';
   return new Intl.NumberFormat('ru-RU', {
@@ -130,7 +134,7 @@ function offerCard(offer) {
     ${offer.sku ? `<p class="offer-detail">Артикул ${escape(offer.sku)}</p>` : ''}
     <p class="reason">${icon('sparkles', 15)}<span>${escape(offer.reason)}</span></p>
     <div class="offer-bottom">
-      <div class="price-line"><span class="price">${money(offer.amount, offer.currency)}</span><span class="availability">Доступно</span></div>
+      <div class="price-line"><span class="price">${offerPrice(offer)}</span><span class="availability">Доступно</span></div>
       <div class="offer-actions">
         ${button('why', 'Почему?', 'sparkles', 'outline-accent', offer.id)}
         ${button('offer', 'Подробнее', '', '', offer.id)}
@@ -266,7 +270,7 @@ function showOffer(id) {
   if (!offer) return;
   openDetails(offer.name, relations[offer.relation] ?? 'Рекомендация',
     `<p>${escape(offer.reason)}</p>
-    <div class="order-sum"><strong>Цена</strong><span>${money(offer.amount, offer.currency)}</span></div>
+    <div class="order-sum"><strong>Цена</strong><span>${offerPrice(offer)}</span></div>
     <p class="offer-detail">Проверено ${escape(dateText(offer.checkedAt))} · ${sourceLink(offer.source)}</p>`);
 }
 

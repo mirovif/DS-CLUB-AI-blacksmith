@@ -37,7 +37,7 @@ class Completion:
 def allowed_templates(intent, facts):
     if intent == 'why':
         return ['why', 'why_compact']
-    if len(facts) > 1 and len({fact['currency'] for fact in facts}) == 1:
+    if len(facts) > 1 and len({(fact['currency'], fact.get('amount_unit')) for fact in facts}) == 1:
         return ['compare', 'compare_by_price']
     return ['compare']
 
@@ -156,13 +156,19 @@ class ChatCompletions:
         return ModelResult(selection, [reply.usage])
 
 
+def card_price(card):
+    unit = ' за адрес' if card.get('amount_unit') == 'address' else ''
+    return f'{card["amount"]} {card["currency"]}{unit}'
+
+
 def explain(cards, intent, *, model=None, tariff=None):
     start = perf_counter()
     cards = cards[:1] if intent == 'why' else cards[:3]
     facts = [
         {'id': f'{card["offer_id"]}:{card["version"]}', 'label': card['name'],
          'fact': card['fact'], 'amount': card['amount'], 'currency': card['currency'],
-         'checked_at': card['checked_at'], 'source_url': card.get('source_url')}
+         'checked_at': card['checked_at'], 'source_url': card.get('source_url'),
+         **({'amount_unit': card['amount_unit']} if 'amount_unit' in card else {})}
         for card in cards
     ]
     outcome = ModelResult(None, [], 'template_only')
@@ -185,12 +191,12 @@ def explain(cards, intent, *, model=None, tariff=None):
     if template == 'compare_by_price':
         cards = sorted(cards, key=lambda card: card['amount'])
     statements = [
-        f'{card["name"]} · {card["amount"]} {card["currency"]}. {card["fact"]}'
+        f'{card["name"]} · {card_price(card)}. {card["fact"]}'
         for card in cards
     ]
     if template == 'why_compact':
         card = cards[0]
-        statements = [card['fact'], f'Текущая цена · {card["amount"]} {card["currency"]}.']
+        statements = [card['fact'], f'Текущая цена · {card_price(card)}.']
     return {
         'status': 'ok',
         'text': '\n'.join(statements),
