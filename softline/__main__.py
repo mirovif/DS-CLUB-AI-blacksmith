@@ -61,8 +61,9 @@ def model_settings(*, ollama=False):
         tariff = Tariff(Decimal('17.779'), Decimal('0.356'), Decimal('71.116'),
                         'RUB', 'polza-public-2026-11-26')
     timeout = float(os.environ.get('SOFTLINE_LLM_TIMEOUT', '15'))
-    if not 0 < timeout <= 60:
-        raise ValueError('SOFTLINE_LLM_TIMEOUT должен быть больше нуля и не выше 60 секунд.')
+    max_timeout = 150 if ollama else 60
+    if not 0 < timeout <= max_timeout:
+        raise ValueError(f'SOFTLINE_LLM_TIMEOUT должен быть больше нуля и не выше {max_timeout} секунд.')
     transport = OllamaStructuredWhy if ollama else ChatCompletions
     return ToolAgent(transport(base_url, model_id, key, timeout)), tariff
 

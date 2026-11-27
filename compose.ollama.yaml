@@ -4,7 +4,7 @@ services:
     environment:
       SOFTLINE_LLM_BASE_URL: http://127.0.0.1:11434/v1
       SOFTLINE_LLM_MODEL: qwen3:4b
-      SOFTLINE_LLM_TIMEOUT: "60"
+      SOFTLINE_LLM_TIMEOUT: "150"
 
   ollama:
     image: ollama/ollama:0.40.18

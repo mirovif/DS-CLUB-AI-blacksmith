@@ -50,6 +50,17 @@ class OllamaStructuredTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "локальный HTTP"):
                 model_settings(ollama=True)
 
+    def test_compose_cpu_timeout_requires_explicit_ollama_mode(self):
+        with patch.dict(os.environ, {
+            'SOFTLINE_LLM_TIMEOUT': '150',
+            'SOFTLINE_LLM_BASE_URL': 'http://127.0.0.1:11434/v1',
+            'SOFTLINE_LLM_MODEL': 'qwen3:4b',
+        }, clear=True):
+            agent, _ = model_settings(ollama=True)
+            self.assertEqual(agent.transport.timeout, 150)
+            with self.assertRaisesRegex(ValueError, '60 секунд'):
+                model_settings()
+
     def test_structured_choices_use_candidate_tools_and_bind_final_evidence(self):
         def answer(messages, *, timeout, options):
             schema = options["response_format"]["json_schema"]["schema"]["properties"]

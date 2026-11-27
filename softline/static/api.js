@@ -2,10 +2,11 @@
 
 const backend = (() => {
   async function request(path, body, signal) {
+    const timeout = AbortSignal.timeout(path === '/explanations' ? 155000 : 12000);
     const response = await fetch(path, {
       credentials: 'same-origin',
       cache: 'no-store',
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(65000)]) : AbortSignal.timeout(12000),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       ...(body === undefined ? {} : {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
