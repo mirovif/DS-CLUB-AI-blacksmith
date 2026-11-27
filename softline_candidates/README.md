@@ -56,3 +56,40 @@ python3 -B -m softline_candidates.second_catalog_experiment \
   --workbook "../Датасет_Рекомендации_ЛК_v5.xlsx" \
   --feed ../data/Mindbox.yml.gz
 ```
+
+## Локальная стыковка с ранжировщиком
+
+`ranking_adapter.build_and_rank(service, context, neighbors, snapshot, mode, as_of=..., purchase_index=...)`
+сначала вызывает `build_candidates`, затем передаёт его внешний пул в
+`softline.ranking.rank_candidates`. Ранжировщик получает контекст
+`{"purchases": [{"item_id": "..."}]}` и возвращает до трёх переданных объектов.
+`ranker_pool` показывает, что получил ранжировщик, `cards` показывает результат.
+`historical_signals` и `text_signals` содержат исходные скоры и якоря,
+а `evidence` содержит только подтверждённые факты о связи.
+
+В демо карточка может иметь только `offer_id`. Для агента адаптер добавляет
+`fact` из проверенного evidence и `version` из снимка. Он передаёт числовой
+`amount` и сохраняет точную строку суммы и валюту фида в `amount_decimal`
+и `feed_currency`. Сервис объяснений может читать эти карточки. Маршруты HTTP
+и управление сессиями продолжают работать через их текущий источник.
+
+Для офлайн-сравнения `limit_retrieval=True` отсекает пул после допуска до 20.
+Порядок объединения источников зафиксирован в адаптере. Все конфигурации
+используют один `PurchaseIndex` на срез и ранжирование Серёжи со
+`smoothing=10`, `history_weight=1`, `sequence_weight=0`.
+Последовательность и TF-IDF влияют на состав пула. Ранжировщик получает
+одинаковые признаки общего кандидата. В бэктесте используются 817 исторических
+ID с проверкой повторов, фид для метрик не нужен.
+
+Команды ниже выполняются из корня интеграционной рабочей копии.
+Официальный baseline заказчика использует `openpyxl`.
+
+```bash
+XLSX="../Датасет_Рекомендации_ЛК_v5.xlsx"
+python3 -B -m softline_candidates.integration_experiment --stage smoke \
+  --workbook "$XLSX" --feed ../data/Mindbox.yml.gz
+python3 -B -m softline_candidates.integration_experiment --stage inner --workbook "$XLSX"
+python3 -B -m softline_candidates.integration_experiment --stage official \
+  --workbook "$XLSX" --baseline "../baseline (1).py"
+python3 -B -m unittest discover -s tests -q
+```

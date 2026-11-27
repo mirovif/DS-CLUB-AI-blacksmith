@@ -37,6 +37,7 @@ from typing import Iterable, Literal
 from .catalog import CatalogSnapshot, MOSCOW, Offer, normalize_name, normalize_sku
 
 TRAIN_END = date(2026, 8, 31)
+TEXT_SOURCE = "tfidf_title"
 
 
 @dataclass(frozen=True)
@@ -138,7 +139,8 @@ class CandidateService:
         for neighbor in purchase_neighbors:
             if neighbor.anchor_item_id in anchors:
                 paths[("item_id", neighbor.item_id)].append({
-                    "source": neighbor.source, "relation_type": "historical_association",
+                    "source": neighbor.source,
+                    "relation_type": "text_similarity" if neighbor.source == TEXT_SOURCE else "historical_association",
                     "anchor_item_id": neighbor.anchor_item_id, "score": neighbor.score,
                 })
         for key, path in self._catalog_paths(context, snapshot, mode, checked_at):
@@ -195,7 +197,9 @@ class CandidateService:
                 "proposed_paths": sum(len(evidence) for evidence in paths.values()),
                 "considered": len(passed) + len(rejected), "passed": len(passed),
                 "excluded_by_reason": dict(Counter(record["reason_code"] for record in rejected)),
-                "catalog_only_passed": sum(not record["historical_support"] for record in passed),
+                "catalog_only_passed": sum(
+                    not record["historical_support"] and not record["text_signals"] for record in passed
+                ),
             },
         }
 
@@ -319,17 +323,21 @@ class CandidateService:
     def _record(snapshot, checked_at, evidence, *, item_id=None, offer_id=None):
         approved = [path for path in evidence if path.get("compatibility") in {"confirmed", "not_required"}]
         historical = [path for path in evidence if path.get("relation_type") == "historical_association"]
-        # Statistics travel with the ranker input. Only verified statements go to the agent.
+        text = [path for path in evidence if path.get("relation_type") == "text_similarity"]
+        # Retrieval signals travel separately from verified compatibility facts.
         relations = sorted({path["relation_type"] for path in approved})
         relation_type = relations[0] if len(relations) == 1 else None
-        if not relations and historical:
-            relation_type = "historical_association"
+        if not relations:
+            if historical:
+                relation_type = "historical_association"
+            elif text:
+                relation_type = "text_similarity"
         identity = f"offer:{offer_id}" if offer_id is not None else f"item:{item_id}"
         return {
             "item_id": item_id, "offer_id": offer_id,
             "anchor_item_ids": sorted({path["anchor_item_id"] for path in evidence}),
             "sources": sorted({path["source"] for path in evidence}),
-            "historical_support": bool(historical), "historical_signals": historical,
+            "historical_support": bool(historical), "historical_signals": historical, "text_signals": text,
             "relation_type": relation_type, "relation_types": relations,
             "compatibility": ("confirmed" if any(p["compatibility"] == "confirmed" for p in approved)
                               else "not_required" if approved else None),
