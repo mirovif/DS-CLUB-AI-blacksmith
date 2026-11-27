@@ -3,114 +3,71 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
-  <title>Рекомендации · демо Softline</title>
+  <meta name="theme-color" content="#a50f2d">
+  <meta name="description" content="Демо личного кабинета Softline с историей заказов и персональными рекомендациями.">
+  <title>Личный кабинет · Softline</title>
   <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/api.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
-  <a class="skip-link" href="#recommendations">К рекомендациям</a>
-  <aside class="sidebar">
-    <a class="brand" href="#recommendations" aria-label="Softline, к рекомендациям">
-      <span class="brand-mark" aria-hidden="true">S</span>
-      <span><strong>Softline</strong><small>Личный кабинет · демо</small></span>
-    </a>
-    <nav class="navigation" aria-label="Разделы личного кабинета">
-      <a href="#recommendations" aria-current="location"><span class="nav-icon icon-grid" aria-hidden="true"></span>Рекомендации</a>
-      <a href="#purchases"><span class="nav-icon icon-bag" aria-hidden="true"></span>История покупок</a>
-      <a href="#evidence"><span class="nav-icon icon-links" aria-hidden="true"></span>Граф связей</a>
-    </nav>
-    <section class="scenarios" aria-labelledby="scenario-heading">
-      <h2 id="scenario-heading">Проверка сценариев</h2>
-      <p>Изменения применяются к учебному каталогу.</p>
-      <div class="scenario-actions">
-        <button type="button" data-action="price_change" disabled>Изменить цену</button>
-        <button type="button" data-action="source_down" disabled>Отключить источник</button>
-        <button type="button" data-action="reset" disabled>Сбросить</button>
+  <a class="skip" href="#main">К содержанию</a>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#overview" aria-label="Softline, главная кабинета">soft<span>line</span><i></i></a>
+      <span class="header-divider"></span>
+      <span class="header-label">Личный кабинет</span>
+      <button class="profile-control" type="button" data-action="settings"></button>
+    </div>
+  </header>
+  <div class="shell">
+    <aside class="sidebar">
+      <nav class="navigation" aria-label="Личный кабинет">
+        <a href="#overview" data-nav="overview"><span data-icon="home"></span>Обзор</a>
+        <a href="#orders" data-nav="orders"><span data-icon="package"></span>Мои покупки</a>
+        <a href="#recommendations" data-nav="recommendations"><span data-icon="sparkles"></span>Рекомендации</a>
+      </nav>
+      <div class="demo-control">
+        <button class="demo-button" type="button" data-action="settings">
+          <span data-icon="sliders"></span><span>Демо-режим</span><span data-icon="chevron"></span>
+        </button>
       </div>
-    </section>
-  </aside>
+    </aside>
+    <main id="main" tabindex="-1"><noscript>Для работы кабинета включите JavaScript.</noscript></main>
+  </div>
+  <div id="announcements" class="sr-only" aria-live="polite"></div>
 
-  <main class="workspace" id="recommendations">
-    <header class="topbar">
-      <div class="topbar-title">
-        <p class="eyebrow">Личный кабинет</p>
-        <h1>Рекомендации</h1>
-      </div>
-      <label class="profile-picker" for="profile-select">
-        <span>Демо-профиль</span>
-        <select id="profile-select" data-testid="profile-select" disabled>
-          <option>Загрузка…</option>
-        </select>
-      </label>
+  <dialog id="assistant" class="assistant" aria-labelledby="assistant-title">
+    <header class="dialog-header">
+      <div class="assistant-avatar" data-icon="sparkles"></div>
+      <div><h2 id="assistant-title">Помощник Softline</h2><p id="assistant-context"></p></div>
+      <button class="icon-button" data-action="close" aria-label="Закрыть помощника" type="button" data-icon="x"></button>
     </header>
-
-    <div class="hero">
-      <div class="hero-copy">
-        <div class="hero-tags">
-          <span class="hero-tag"><span class="status-dot" aria-hidden="true"></span>Каталожный подбор · B1</span>
-          <span class="hero-tag" id="profile-group" data-testid="profile-group" hidden></span>
-        </div>
-        <h2>Подбор по вашим покупкам</h2>
-        <p>У каждого предложения есть причина и источник. Нажмите «Почему?», чтобы проверить условия.</p>
-      </div>
-      <div class="hero-pattern" aria-hidden="true"><span></span><span></span><span></span></div>
+    <div id="messages" class="messages" role="log" aria-label="Диалог с помощником" aria-live="polite"></div>
+    <div class="assistant-footer">
+      <div id="suggestions" class="suggestions"></div>
+      <p class="demo-note">Объяснения для предложений текущей подборки</p>
     </div>
+  </dialog>
 
-    <p class="notice error-notice" id="api-error" data-testid="api-error" role="alert" hidden></p>
-    <p class="notice" id="snapshot-notice" data-testid="snapshot-notice" role="status" hidden></p>
-    <div class="notice update-notice" id="offer-notice" role="status" hidden>
-      <span id="offer-notice-text"></span>
-      <button type="button" class="button" id="refresh-offers" data-testid="refresh-offers">Обновить подбор</button>
-    </div>
-
-    <section class="recommendations" aria-labelledby="offers-heading" id="offers">
-      <header class="section-heading">
-        <h2 id="offers-heading">Доступные предложения</h2>
-        <span class="count" id="offer-count" hidden></span>
-      </header>
-      <p class="notice loading" id="loading" role="status">Подбираем предложения…</p>
-      <div class="offer-grid" id="offer-list"></div>
-      <p class="empty-panel" id="empty-offers" data-testid="empty-offers" hidden>
-        <strong>Нет доступных предложений.</strong>
-        <span>Можно выбрать другой демо-профиль или обновить подбор после восстановления источника.</span>
-      </p>
-    </section>
-
-    <section id="explanation" class="explanation" aria-labelledby="explanation-heading" aria-live="polite" hidden>
-      <header class="section-heading">
-        <h2 id="explanation-heading">Почему это предложение?</h2>
-        <button id="close-explanation" type="button" class="quiet-button">Закрыть</button>
-      </header>
-      <p id="explanation-text" data-testid="explanation-text"></p>
-      <dl class="explanation-meta" id="explanation-meta" hidden>
-        <div><dt>Проверено</dt><dd id="explanation-date"></dd></div>
-        <div><dt>Стоимость запроса</dt><dd id="explanation-cost" data-testid="explanation-cost"></dd></div>
-        <div><dt>Токены</dt><dd id="explanation-usage" data-testid="explanation-usage"></dd></div>
-        <div><dt>Задержка</dt><dd id="explanation-latency"></dd></div>
-        <div><dt>Режим ответа</dt><dd id="explanation-mode"></dd></div>
-      </dl>
-    </section>
-
-    <div class="supporting-grid" id="supporting" hidden>
-      <section class="data-panel" id="purchases" aria-labelledby="purchases-heading">
-        <header class="section-heading">
-          <h2 id="purchases-heading">История покупок</h2>
-        </header>
-        <p id="purchases-profile" class="panel-hint"></p>
-        <ul class="purchase-list" id="purchase-list"></ul>
-        <p class="muted" id="empty-purchases" hidden>В истории нет покупок.</p>
-      </section>
-      <section class="data-panel" id="evidence" aria-labelledby="evidence-heading">
-        <header class="section-heading">
-          <h2 id="evidence-heading">Граф связей</h2>
-        </header>
-        <p class="panel-hint">От покупки к предложению по проверяемому факту.</p>
-        <ul class="edge-list" id="edge-list"></ul>
-        <p class="muted" id="empty-graph" hidden>Для этого подбора связи не найдены.</p>
-        <ul class="rejection-list" id="rejection-list" aria-label="Исключённые предложения"></ul>
-      </section>
-    </div>
-  </main>
+  <dialog id="details" class="modal" aria-labelledby="order-title"></dialog>
+  <dialog id="settings" class="modal" aria-labelledby="settings-title">
+    <header class="dialog-header">
+      <div><h2 id="settings-title">Демо-режим</h2><p>Переключите профиль или проверьте изменение условий.</p></div>
+      <button class="icon-button" data-action="close" aria-label="Закрыть демо-режим" type="button" data-icon="x"></button>
+    </header>
+    <form id="settings-form" class="settings-form">
+      <p class="settings-error" role="alert"></p>
+      <label for="profile-select">Профиль клиента</label>
+      <select id="profile-select" name="profile"></select>
+      <label for="scenario-select">Сценарий</label>
+      <select id="scenario-select" name="scenario">
+        <option value="reset">Обычная выдача</option>
+        <option value="price_change">Изменить цену первой карточки</option>
+        <option value="source_down">Источник условий недоступен</option>
+      </select>
+      <button class="button primary" type="submit">Применить</button>
+    </form>
+  </dialog>
 </body>
 </html>

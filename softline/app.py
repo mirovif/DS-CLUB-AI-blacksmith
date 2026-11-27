@@ -23,6 +23,8 @@ STATIC = Path(__file__).resolve().parent / 'static'
 ASSETS = {
     '/': ('index.html', 'text/html; charset=utf-8'),
     '/static/app.css': ('app.css', 'text/css; charset=utf-8'),
+    '/static/api.js': ('api.js', 'text/javascript; charset=utf-8'),
+    '/static/assets/assistant.jpg': ('assets/assistant.jpg', 'image/jpeg'),
     '/static/app.js': ('app.js', 'text/javascript; charset=utf-8'),
 }
 COOKIE = 'softline_demo'

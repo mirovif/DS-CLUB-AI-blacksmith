@@ -1,374 +1,494 @@
-"use strict";
+'use strict';
 
-const byId = (id) => document.getElementById(id);
-const profileSelect = byId("profile-select");
-const offerList = byId("offer-list");
-const snapshotButtons = Array.from(document.querySelectorAll("[data-action]"));
-const refreshOffers = byId("refresh-offers");
-const explanation = byId("explanation");
-const state = { decision: null, updating: false, explanationRequest: 0, explanationRefs: [] };
+const paths = {
+  home: '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9 21v-7h6v7"/>',
+  package: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 13h6"/>',
+  sparkles: '<path d="M12 3c.8 5.2 3.8 8.2 9 9-5.2.8-8.2 3.8-9 9-.8-5.2-3.8-8.2-9-9 5.2-.8 8.2-3.8 9-9Z"/><path d="M19 2v4m-2-2h4M5 18v4m-2-2h4"/>',
+  sliders: '<path d="M4 7h4m4 0h8M4 17h9m4 0h3M8 4v6m9 4v6"/>',
+  chevron: '<path d="m9 6 6 6-6 6"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
+  shield: '<path d="M12 22s7-3 7-8.5V5l-7-3-7 3v8.5C5 19 12 22 12 22z"/><path d="m9 12 2 2 4-4"/>',
+  database: '<ellipse cx="12" cy="5" rx="7.5" ry="3"/><path d="M4.5 5v14a7.5 3 0 0 0 15 0V5M4.5 12a7.5 3 0 0 0 15 0"/>',
+  lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/>',
+  compare: '<path d="M3 5h18M12 5v14m-5 1h10M5 5l-3 8h6L5 5Zm14 0-3 8h6l-3-8Z"/>',
+  x: '<path d="m6 6 12 12M18 6 6 18"/>',
+  send: '<path d="m22 2-7 20-4-9-9-4 20-7ZM22 2 11 13"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>',
+  refresh: '<path d="M20 7a8 8 0 1 0 0 10M20 3v5h-5"/>',
+};
+
+function icon(name, size = 19) {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] ?? ''}</svg>`;
+}
+function escape(value) {
+  return String(value).replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[character]);
+}
+
+const main = document.querySelector('#main');
+const assistant = document.querySelector('#assistant');
+const messages = document.querySelector('#messages');
+const suggestions = document.querySelector('#suggestions');
+const settings = document.querySelector('#settings');
+const profileSelect = document.querySelector('#profile-select');
+const scenarioSelect = document.querySelector('#scenario-select');
+const settingsSave = document.querySelector('#settings-form button[type="submit"]');
+const details = document.querySelector('#details');
+const announcements = document.querySelector('#announcements');
+const profileControl = document.querySelector('.profile-control');
+
+const state = {
+  profiles: [], profile: null, decision: null, busy: false, error: '', notice: '', refresh: false,
+  conversation: [], contextOffer: null, pending: null, lastFailure: null,
+};
+let lastAssistantTrigger;
+let observer;
+let reported = new Set();
 
 const relations = {
-  dependent_addon: "Совместимое дополнение",
-  compatibility: "Совместимое дополнение",
-  compatible_addon: "Совместимое дополнение",
-  independent_addon: "Дополняет покупку",
-  complement: "Дополняет покупку",
-  upgrade: "Обновление редакции",
-  renewal: "Продление",
+  dependent_addon: 'Совместимое дополнение', compatibility: 'Совместимое дополнение',
+  compatible_addon: 'Совместимое дополнение', independent_addon: 'Дополняет покупку',
+  complement: 'Дополняет покупку', upgrade: 'Обновление', renewal: 'Продление',
 };
-const reasons = {
-  missing_offer: "Оффер отсутствует в каталоге",
-  ambiguous_offer: "Не удалось однозначно определить оффер",
-  already_purchased: "Товар уже есть в истории покупок",
-  unavailable: "Товар недоступен",
-  invalid_price: "Цена не подтверждена",
-  unknown_applicability: "Применимость для этого клиента не подтверждена",
-  wrong_organization_type: "Предложение для другого типа клиента",
-  missing_evidence: "Связь с покупкой не подтверждена",
-  missing_offer_snapshot: "Условия не подтверждены снимком каталога",
-  unknown_compatibility: "Совместимость не подтверждена",
-  incompatible_release: "Версия покупки не подходит",
-  incompatible_platform: "Платформа не подходит",
-  duplicate_item: "Товар уже представлен в подборе",
-  stale_offer: "Условия изменились или недоступны",
+const rejections = {
+  missing_offer: 'Оффер отсутствует в каталоге', ambiguous_offer: 'Неоднозначное соответствие каталогу',
+  already_purchased: 'Уже куплено', unavailable: 'Товар недоступен', invalid_price: 'Цена не подтверждена',
+  unknown_applicability: 'Применимость не подтверждена', wrong_organization_type: 'Для другого типа клиента',
+  missing_evidence: 'Связь с покупкой не подтверждена', missing_offer_snapshot: 'Нет снимка условий',
+  unknown_compatibility: 'Совместимость не подтверждена', incompatible_release: 'Несовместимая версия',
+  incompatible_platform: 'Несовместимая платформа', duplicate_item: 'Повтор товара',
+  stale_offer: 'Условия изменились или недоступны',
 };
-
-function element(tag, css = "", value = "") {
-  const result = document.createElement(tag);
-  result.className = css;
-  result.textContent = value;
-  return result;
-}
-
-function linkToSource(value) {
-  if (typeof value !== "string" || !value.trim()) return null;
-  try {
-    const url = new URL(value, document.baseURI);
-    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-    const link = element("a", "", "Источник ↗");
-    link.href = url.href;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    link.dataset.testid = "edge-source";
-    return link;
-  } catch {
-    return null;
-  }
-}
-
-function currencyText(amount, currency) {
-  return new Intl.NumberFormat("ru-RU", {
-    style: "currency", currency, minimumFractionDigits: 0, maximumFractionDigits: 2,
-  }).format(Number(amount));
-}
-
-function costText(cost) {
-  if (!cost || cost.amount == null) return "Неизвестна";
-  const amount = Number(cost.amount);
-  if (!Number.isFinite(amount)) return "Неизвестна";
-  const value = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 10 }).format(amount);
-  return cost.currency ? `${value} ${cost.currency}` : value;
-}
+const organizationTypes = { legal_entity: 'Юридическое лицо', individual: 'Физическое лицо', sole_proprietor: 'ИП' };
+const offers = () => state.decision?.offers ?? [];
 
 function usageText(calls) {
-  if (!Array.isArray(calls)) return "Неизвестно";
-  if (calls.length === 0) return "0";
-  const complete = calls.every((call) => call && [call.prompt_tokens, call.completion_tokens]
-    .every((count) => Number.isInteger(count) && count >= 0));
-  if (!complete) return "Данные неполные";
-  const totals = calls.reduce((sum, call) => ({
-    input: sum.input + call.prompt_tokens, output: sum.output + call.completion_tokens,
-  }), { input: 0, output: 0 });
-  return `${totals.input.toLocaleString("ru-RU")} на входе · ${totals.output.toLocaleString("ru-RU")} на выходе`;
+  if (!Array.isArray(calls)) return 'расход токенов неизвестен';
+  if (!calls.length) return 'без вызова модели';
+  let input = 0;
+  let output = 0;
+  for (const call of calls) {
+    if (!call || ![call.prompt_tokens, call.completion_tokens]
+      .every((value) => Number.isInteger(value) && value >= 0)) return 'расход токенов известен частично';
+    input += call.prompt_tokens;
+    output += call.completion_tokens;
+  }
+  return `${input.toLocaleString('ru-RU')} токенов на входе · ${output.toLocaleString('ru-RU')} на выходе`;
+}
+
+function money(amount, currency, maximumFractionDigits = 2) {
+  if (!Number.isFinite(amount) || !/^[A-Z]{3}$/.test(currency)) return 'Не указана';
+  return new Intl.NumberFormat('ru-RU', {
+    style: 'currency', currency, minimumFractionDigits: 0, maximumFractionDigits,
+  }).format(amount);
 }
 
 function dateText(value) {
-  if (!value) return "Дата не указана";
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return "Дата не указана";
-  return new Intl.DateTimeFormat("ru-RU", {
-    dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Moscow",
-  }).format(date);
+  const date = value ? new Date(value) : null;
+  return date && Number.isFinite(date.getTime())
+    ? new Intl.DateTimeFormat('ru-RU', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Moscow' }).format(date)
+    : 'Дата не указана';
 }
 
-function notice(id, message = "") {
-  const target = byId(id);
-  target.textContent = message;
-  target.hidden = !message;
+function sourceLink(value) {
+  const url = backend.source(value);
+  return url ? `<a class="source-link" href="${escape(url)}" target="_blank" rel="noopener noreferrer">Источник</a>` : '';
 }
 
-async function request(path, { body, explanationResponse = false } = {}) {
-  const options = body ? {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-  } : {};
-  const response = await fetch(path, options);
-  const result = await response.json();
-  const isExplanationStatus = explanationResponse && ["changed", "unavailable", "forbidden"].includes(result.status);
-  if (!response.ok && !isExplanationStatus) throw new Error(`HTTP ${response.status}`);
-  return result;
+function currentPage() {
+  if (location.hash === '#orders') return 'orders';
+  if (location.hash === '#recommendations') return 'recommendations';
+  return 'overview';
 }
 
-function updateControls() {
-  profileSelect.disabled = state.updating || !profileSelect.value;
-  for (const button of snapshotButtons) button.disabled = state.updating || !state.decision;
-  refreshOffers.disabled = state.updating;
+function button(action, label, iconName, style = '', id = '') {
+  return `<button class="button ${style}" type="button" data-action="${action}" ${id ? `data-id="${escape(id)}"` : ''}>${iconName ? icon(iconName, 16) : ''}${escape(label)}</button>`;
 }
 
-async function updateScreen(work, failureMessage) {
-  if (state.updating) return;
-  state.updating = true;
-  updateControls();
-  notice("api-error");
+function emptyState(title, text, iconName, action = '') {
+  return `<div class="empty"><span data-icon="${iconName}">${icon(iconName, 25)}</span>
+    <h3>${escape(title)}</h3><p>${escape(text)}</p>${action}</div>`;
+}
+
+function offerCard(offer) {
+  const type = relations[offer.relation] ?? 'Связь с покупкой';
+  return `<article class="offer" data-offer-ref="${escape(offer.id)}">
+    <div class="offer-top">
+      <span class="product-icon ${offer.relation === 'renewal' ? 'blue' : 'rose'}">${icon('package', 23)}</span>
+      <span class="offer-kind">${escape(type)}${offer.itemId == null ? ' · Из каталога' : ''}</span>
+    </div>
+    <h3>${escape(offer.name)}</h3>
+    ${offer.sku ? `<p class="offer-detail">Артикул ${escape(offer.sku)}</p>` : ''}
+    <p class="reason">${icon('sparkles', 15)}<span>${escape(offer.reason)}</span></p>
+    <div class="offer-bottom">
+      <div class="price-line"><span class="price">${money(offer.amount, offer.currency)}</span><span class="availability">Доступно</span></div>
+      <div class="offer-actions">
+        ${button('why', 'Почему?', 'sparkles', 'outline-accent', offer.id)}
+        ${button('offer', 'Подробнее', '', '', offer.id)}
+      </div>
+    </div>
+  </article>`;
+}
+
+function recommendationPanel(fullPage) {
+  const compare = offers().length > 1 ? button('compare', 'Сравнить варианты', 'compare') : '';
+  const retry = button('refresh', 'Повторить', 'refresh');
+  let content;
+  if (state.busy) {
+    content = emptyState('Загружаем рекомендации…', 'Проверяем предложения для профиля.', 'sparkles');
+  } else if (state.error) {
+    content = emptyState('Не удалось загрузить рекомендации', 'Проверьте, что сервер кабинета запущен, и повторите запрос.', 'info', retry);
+  } else if (offers().length) {
+    content = `<div class="offer-grid">${offers().map(offerCard).join('')}</div>`;
+  } else {
+    content = emptyState('Пока нет подходящих предложений', 'Здесь появятся товары, которые подходят к вашим покупкам.', 'sparkles');
+  }
+  const update = state.refresh ? button('refresh', 'Обновить', 'refresh') : '';
+  return `<section class="panel" aria-label="Рекомендации">
+    ${!fullPage || compare ? `<div class="section-heading">
+      ${fullPage ? '<span></span>' : '<div><h2>Рекомендации для вас</h2><p>Подобраны с учётом ваших покупок</p></div>'}
+      ${compare}
+    </div>` : ''}
+    ${state.notice ? `<div class="notice" role="status">${icon('info', 17)}<span>${escape(state.notice)}</span>${update}</div>` : ''}
+    ${content}
+  </section>`;
+}
+
+function ordersPanel(fullPage) {
+  const purchases = state.profile?.purchases;
+  let rows;
+  if (!purchases) {
+    rows = state.busy ? emptyState('Загружаем покупки…', '', 'package')
+      : emptyState('Не удалось загрузить покупки', 'Повторите подключение к серверу.', 'info', button('refresh', 'Повторить', 'refresh'));
+  } else if (!purchases.length) {
+    rows = emptyState('Покупок пока нет', 'В этом профиле нет истории покупок.', 'package');
+  } else {
+    rows = `<div class="orders">${purchases.map((purchase, index) => `
+      <button class="order-row" type="button" data-action="order" data-id="${index}">
+        <span class="order-icon">${icon('package', 20)}</span>
+        <span class="order-main"><strong>${escape(purchase.name || purchase.item_id)}</strong>
+        <small>${escape([purchase.release && `Версия ${purchase.release}`, purchase.platform].filter(Boolean).join(' · '))}</small></span>
+        <span data-icon="chevron">${icon('chevron', 17)}</span>
+      </button>`).join('')}</div>`;
+  }
+  return `<section class="panel" aria-label="Покупки">
+    ${fullPage ? '' : '<div class="section-heading"><h2>История покупок</h2><a class="link-button" href="#orders">Все покупки</a></div>'}
+    ${rows}
+  </section>`;
+}
+
+function graphPanel() {
+  const graph = state.decision?.graph;
+  if (!graph?.edges?.length) return '';
+  const labels = new Map(graph.nodes.map(({ id, label }) => [id, label]));
+  return `<details class="panel graph"><summary>Граф связей и причины исключений</summary>
+    <ul>${graph.edges.map((edge) => {
+      const reason = edge.accepted ? relations[edge.label] ?? 'Подтверждённая связь'
+        : rejections[edge.reason_code] ?? 'Не прошло проверку';
+      return `<li><strong>${escape(labels.get(edge.from) ?? edge.from)} → ${escape(labels.get(edge.to) ?? edge.to)}</strong>
+        <p>${escape(reason)} ${sourceLink(edge.source_url)}</p></li>`;
+    }).join('')}</ul></details>`;
+}
+
+function renderPage() {
+  const page = currentPage();
+  document.querySelectorAll('[data-nav]').forEach((link) => {
+    if (link.dataset.nav === page) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  });
+  profileControl.innerHTML = `<span class="avatar" aria-hidden="true">${escape(state.profile?.group ?? 'ЛК')}</span>
+    <span><b>${escape(state.profile?.name ?? 'Профиль')}</b>
+    <small>${escape(organizationTypes[state.profile?.organization_type] ?? 'Демо-режим')}</small></span>${icon('down', 15)}`;
+  if (page === 'orders') {
+    main.innerHTML = `<div class="page-intro"><h1>История покупок</h1>
+      <p>${escape(state.profile?.name ?? 'Личный кабинет')}</p></div>${ordersPanel(true)}`;
+  } else if (page === 'recommendations') {
+    main.innerHTML = `<div class="page-intro"><h1>Рекомендации</h1>
+      <p>Предложения с учётом ваших покупок</p></div>${recommendationPanel(true)}${graphPanel()}`;
+  } else {
+    main.innerHTML = `<div class="page-intro"><h1>Личный кабинет</h1>
+      <p>${escape(state.profile?.name ?? 'Покупки и рекомендации Softline')}</p></div>
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-art" aria-hidden="true"></div>
+        <div class="hero-content"><h2 id="hero-title">Помощник по подбору</h2>
+        <p>Объяснит рекомендации и поможет сравнить предложения.</p>
+        ${button('assistant', 'Открыть помощника', 'sparkles', 'primary')}</div>
+      </section>${recommendationPanel(false)}${ordersPanel(false)}`;
+  }
+  watchImpressions();
+}
+
+function watchImpressions() {
+  observer?.disconnect();
+  const decision = state.decision;
+  if (!decision || assistant.open || settings.open || details.open) return;
+  observer = new IntersectionObserver((entries) => {
+    if (decision !== state.decision || assistant.open || settings.open || details.open) return;
+    const refs = entries.filter((entry) => entry.isIntersecting && entry.intersectionRatio >= .5)
+      .map((entry) => entry.target.dataset.offerRef).filter((ref) => !reported.has(ref));
+    if (!refs.length) return;
+    refs.forEach((ref) => reported.add(ref));
+    backend.impressions(decision.id, refs).catch(() => {
+      if (decision === state.decision) refs.forEach((ref) => reported.delete(ref));
+    });
+  }, { threshold: .5 });
+  document.querySelectorAll('[data-offer-ref]').forEach((card) => observer.observe(card));
+}
+
+function openDetails(title, subtitle, content) {
+  details.innerHTML = `<header class="dialog-header"><div><h2 id="order-title">${escape(title)}</h2>
+    <p>${escape(subtitle)}</p></div><button class="icon-button" data-action="close" aria-label="Закрыть детали" type="button">${icon('x')}</button>
+    </header><div class="order-details">${content}</div>`;
+  details.showModal();
+  watchImpressions();
+}
+
+function showOrder(index) {
+  const purchase = state.profile?.purchases?.[Number(index)];
+  if (!purchase) return;
+  openDetails(purchase.name || purchase.item_id, 'Купленная позиция', [
+    purchase.release && `<div class="order-sum"><strong>Версия</strong><span>${escape(purchase.release)}</span></div>`,
+    purchase.platform && `<div class="order-sum"><strong>Платформа</strong><span>${escape(purchase.platform)}</span></div>`,
+  ].filter(Boolean).join(''));
+}
+
+function showOffer(id) {
+  const offer = offers().find((item) => item.id === id);
+  if (!offer) return;
+  openDetails(offer.name, relations[offer.relation] ?? 'Рекомендация',
+    `<p>${escape(offer.reason)}</p>
+    <div class="order-sum"><strong>Цена</strong><span>${money(offer.amount, offer.currency)}</span></div>
+    <p class="offer-detail">Проверено ${escape(dateText(offer.checkedAt))} · ${sourceLink(offer.source)}</p>`);
+}
+
+function renderChat() {
+  const focusedOffer = offers().find(({ id }) => id === state.contextOffer);
+  document.querySelector('#assistant-context').textContent = focusedOffer?.name ?? 'Консультация по рекомендациям';
+  const conversation = state.conversation.length ? state.conversation : [{
+    text: offers().length ? 'Выберите предложение, чтобы узнать, почему оно подходит, или сравните варианты.'
+      : 'Сейчас нет доступных предложений для объяснения или сравнения.',
+  }];
+  messages.innerHTML = conversation.map((entry) => `
+    <div class="bubble ${entry.role === 'user' ? 'user' : ''}"><p>${escape(entry.text)}</p>
+    ${entry.sources?.length ? `<details><summary>Подтверждающие факты</summary>
+      ${entry.sources.map(({ name, reason, source }) => `<p><strong>${escape(name)}</strong><br>${escape(reason)} ${sourceLink(source)}</p>`).join('')}</details>` : ''}
+    ${entry.status === 'ok' ? `<small>${entry.fallback ? 'Серверный шаблон' : 'Ответ агента'} · Стоимость: ${money(entry.cost?.amount, entry.cost?.currency, 10)}
+      ${Number.isFinite(entry.latency) ? ` · ${escape(entry.latency)} мс` : ''}<br>${escape(usageText(entry.usage))}<br>Проверено ${escape(dateText(entry.checkedAt))}</small>` : ''}
+    </div>`).join('') + (state.pending ? '<div class="bubble pending" role="status">Проверяем условия и факты…</div>' : '');
+  messages.scrollTop = messages.scrollHeight;
+  const offer = focusedOffer ?? offers()[0];
+  suggestions.innerHTML = state.pending || state.busy ? '' : [
+    offer ? button('why', 'Почему это предложение?', '', '', offer.id) : '',
+    offers().length > 1 ? button('compare', 'Сравнить варианты', '') : '',
+    state.refresh || state.error ? button('refresh', 'Обновить рекомендации', 'refresh') : '',
+    state.lastFailure && offers().some(({ id }) => id === state.lastFailure.id) ? button('retry-agent', 'Повторить запрос', 'refresh') : '',
+  ].join('');
+}
+
+function openAssistant(trigger) {
+  if (!assistant.open) {
+    lastAssistantTrigger = trigger;
+    assistant.showModal();
+    watchImpressions();
+  }
+  renderChat();
+}
+
+function cancelExplanation() {
+  state.pending?.abort();
+  state.pending = null;
+  state.lastFailure = null;
+  state.contextOffer = null;
+  state.conversation = [];
+}
+
+function removeOffers(refs) {
+  const decision = state.decision;
+  const removed = decision.offers.filter(({ id }) => refs.includes(id));
+  const nodes = new Set(removed.map(({ offerId }) => `offer:${offerId}`));
+  decision.offers = decision.offers.filter(({ id }) => !refs.includes(id));
+  if (decision.graph) {
+    decision.graph = { ...decision.graph, edges: decision.graph.edges.map((edge) =>
+      nodes.has(edge.to) ? { ...edge, accepted: false, reason_code: 'stale_offer' } : edge),
+    };
+  }
+  state.conversation = state.conversation.filter((entry) =>
+    !entry.sources?.some((offer) => refs.includes(offer.id))
+  );
+}
+
+async function submit(intent, id, retry = false) {
+  if (state.pending || state.busy) return;
+  const decision = state.decision;
+  const offer = offers().find((item) => item.id === id) ?? (intent === 'compare' ? offers()[0] : null);
+  if (!decision || !offer) return;
+  state.contextOffer = intent === 'why' ? offer.id : null;
+  state.lastFailure = null;
+  if (retry) state.conversation.pop();
+  else state.conversation.push({ role: 'user', text: intent === 'compare'
+    ? 'Сравните доступные предложения' : `Почему мне подходит «${offer.name}»?` });
+  const pending = new AbortController();
+  state.pending = pending;
+  renderChat();
+  try {
+    const result = await backend.explain(offer.id, intent, decision.offers, pending.signal);
+    if (state.pending !== pending || state.decision !== decision) return;
+    if (result.status === 'changed' || result.status === 'unavailable') {
+      removeOffers(result.removeRefs);
+      state.notice = result.status === 'changed' ? 'Условия изменились. Прежнее предложение скрыто.'
+        : 'Подтвердить условия не удалось. Затронутые предложения скрыты.';
+      state.refresh = true;
+      renderPage();
+    } else if (result.status === 'forbidden') {
+      removeOffers(decision.offers.map(({ id }) => id));
+      state.notice = 'Подбор устарел для текущей сессии. Обновите рекомендации.';
+      state.refresh = true;
+      renderPage();
+    } else if (result.status !== 'ok') {
+      throw new Error('Unknown explanation status');
+    }
+    state.conversation.push(result);
+  } catch {
+    if (state.pending !== pending) return;
+    state.lastFailure = { intent, id: offer.id };
+    state.conversation.push({ text: 'Не удалось получить объяснение. Попробуйте ещё раз.' });
+  } finally {
+    if (state.pending === pending) {
+      state.pending = null;
+      renderChat();
+    }
+  }
+}
+
+async function update(work) {
+  if (state.busy) return;
+  state.busy = true;
+  state.error = '';
+  settingsSave.disabled = true;
+  renderPage();
+  if (assistant.open) renderChat();
   try {
     await work();
   } catch {
-    notice("api-error", failureMessage);
+    state.error = 'Сервер не ответил. Повторите запрос.';
+    if (settings.open) {
+      settings.querySelector('.settings-error').textContent = state.error;
+    }
   } finally {
-    state.updating = false;
-    updateControls();
+    state.busy = false;
+    settingsSave.disabled = false;
+    renderPage();
+    if (assistant.open) renderChat();
   }
-}
-
-function cardButton(label, css, card, intent) {
-  const button = element("button", css, label);
-  button.type = "button";
-  button.addEventListener("click", () => explain(card, intent));
-  return button;
-}
-
-function makeCard(card) {
-  const article = element("article", "offer-card");
-  article.dataset.testid = "offer-card";
-  article.dataset.offerRef = card.offer_ref;
-  const badges = element("div", "card-labels");
-  badges.append(element("span", "relation-label", relations[card.relation_type] || "Связь с покупкой"));
-  if (!card.item_id) badges.append(element("span", "catalog-label", "Из каталога"));
-  const price = element("p", "card-price", currencyText(card.amount, card.currency));
-  price.dataset.testid = "offer-price";
-  const actions = element("div", "card-actions");
-  actions.append(
-    cardButton("Почему?", "button primary", card, "why"),
-    cardButton("Сравнить", "button", card, "compare"),
-  );
-  article.append(badges, element("h3", "", card.name), price, element("p", "offer-cause", card.fact), actions);
-  return article;
-}
-
-function renderOffers(cards) {
-  offerList.replaceChildren(...cards.map(makeCard));
-  const count = byId("offer-count");
-  count.textContent = String(cards.length);
-  count.hidden = cards.length === 0;
-  byId("empty-offers").hidden = cards.length > 0;
-}
-
-function renderPurchases(profile) {
-  const purchases = profile.purchases || [];
-  byId("purchases-profile").textContent = profile.name || "";
-  const group = byId("profile-group");
-  group.textContent = profile.group || "";
-  group.hidden = !profile.group;
-  const items = purchases.map((purchase) => {
-    const item = element("li", "purchase");
-    item.dataset.testid = "purchase-item";
-    const marker = element("span", "purchase-icon", "▣");
-    marker.setAttribute("aria-hidden", "true");
-    const copy = element("span");
-    copy.append(element("strong", "", purchase.name || purchase.item_id));
-    const attributes = [purchase.release, purchase.platform].filter(Boolean);
-    if (attributes.length) copy.append(element("small", "", attributes.join(" · ")));
-    item.append(marker, copy);
-    return item;
-  });
-  byId("purchase-list").replaceChildren(...items);
-  byId("empty-purchases").hidden = items.length > 0;
-}
-
-function renderGraph(graph, rejected) {
-  const labels = new Map(graph.nodes.map((node) => [node.id, node.label]));
-  const edges = graph.edges.map((edge) => {
-    const item = element("li", edge.accepted ? "edge" : "edge rejected");
-    const route = element("div", "edge-route");
-    route.append(
-      element("span", "", labels.get(edge.from) || edge.from),
-      element("span", "edge-arrow", "→"),
-      element("span", "", labels.get(edge.to) || edge.to),
-    );
-    const description = edge.accepted
-      ? relations[edge.label] || edge.label || "Связь с покупкой"
-      : reasons[edge.reason_code || edge.label] || "Не показано";
-    const meta = element("div", "edge-meta");
-    meta.append(element("span", "", description));
-    const source = linkToSource(edge.source_url);
-    if (source) meta.append(source);
-    item.append(route, meta);
-    return item;
-  });
-  byId("edge-list").replaceChildren(...edges);
-  byId("empty-graph").hidden = edges.length > 0;
-  const exclusions = rejected.map((rejection) => {
-    const item = element("li", "rejection");
-    item.dataset.testid = "rejection";
-    item.append(
-      element("strong", "", rejection.name || rejection.offer_id),
-      document.createTextNode(` · ${reasons[rejection.reason_code] || "Не прошло проверку"}`),
-    );
-    return item;
-  });
-  byId("rejection-list").replaceChildren(...exclusions);
-}
-
-function dismissExplanation() {
-  state.explanationRequest++;
-  state.explanationRefs = [];
-  explanation.hidden = true;
 }
 
 async function loadRecommendations() {
+  cancelExplanation();
   state.decision = null;
-  dismissExplanation();
-  byId("offer-notice").hidden = true;
-  byId("supporting").hidden = true;
-  byId("offer-count").hidden = true;
-  byId("profile-group").hidden = true;
-  byId("empty-offers").hidden = true;
-  byId("loading").hidden = false;
-  offerList.replaceChildren();
+  let decision;
   try {
-    const decision = await request("/api/recommendations");
-    decision.cards = decision.cards.slice(0, 3);
-    renderPurchases(decision.profile);
-    renderOffers(decision.cards);
-    renderGraph(decision.graph, decision.rejected);
-    byId("supporting").hidden = false;
-    state.decision = decision;
-    if (decision.cards.length) {
-      request("/api/impressions", {
-        body: { decision_id: decision.decision_id, offer_refs: decision.cards.map((card) => card.offer_ref) },
-      }).catch(() => {});
-    }
-  } finally {
-    byId("loading").hidden = true;
-  }
-}
-
-function removeStaleOffers(result, remove, focusRefresh) {
-  const decision = state.decision;
-  const affected = decision.cards.filter((card) => remove.has(card.offer_ref));
-  if (!affected.length) return;
-  const affectedNodes = new Set(affected.flatMap((card) => [card.offer_id, `offer:${card.offer_id}`]));
-  decision.cards = decision.cards.filter((card) => !remove.has(card.offer_ref));
-  decision.graph.edges = decision.graph.edges.map((edge) => affectedNodes.has(edge.to)
-    ? { ...edge, accepted: false, reason_code: "stale_offer" }
-    : edge);
-  decision.rejected.push(...affected.map((card) => ({ ...card, reason_code: "stale_offer" })));
-  renderOffers(decision.cards);
-  renderGraph(decision.graph, decision.rejected);
-  byId("offer-notice-text").textContent = result.status === "changed"
-    ? "Условия изменились. Старая карточка скрыта."
-    : "Подтвердить условия не удалось. Карточка скрыта.";
-  byId("offer-notice").hidden = false;
-  if (focusRefresh) refreshOffers.focus();
-}
-
-async function explain(card, intent) {
-  if (state.updating || !state.decision) return;
-  const decision = state.decision;
-  const ticket = ++state.explanationRequest;
-  state.explanationRefs = intent === "compare" ? decision.cards.map((item) => item.offer_ref) : [card.offer_ref];
-  byId("explanation-heading").textContent = intent === "compare" ? "Сравнение предложений" : "Почему это предложение?";
-  byId("explanation-text").textContent = "Проверяем условия и факты…";
-  byId("explanation-meta").hidden = true;
-  explanation.hidden = false;
-  try {
-    const result = await request("/explanations", {
-      body: { offer_ref: card.offer_ref, intent }, explanationResponse: true,
-    });
-    if (decision !== state.decision) return;
-    if (result.status === "changed" || result.status === "unavailable") {
-      const remove = new Set(result.remove_offer_refs || []);
-      remove.add(result.remove_offer_ref || card.offer_ref);
-      const affectsExplanation = state.explanationRefs.some((ref) => remove.has(ref));
-      if (affectsExplanation) dismissExplanation();
-      removeStaleOffers(result, remove, affectsExplanation);
-      return;
-    }
-    if (ticket !== state.explanationRequest) return;
-    if (result.status !== "ok") {
-      byId("explanation-text").textContent = "Эта карточка недоступна в текущей сессии. Обновите подбор.";
-      return;
-    }
-    byId("explanation-text").textContent = result.text;
-    byId("explanation-date").textContent = dateText(result.checked_at);
-    byId("explanation-cost").textContent = costText(result.cost);
-    byId("explanation-usage").textContent = usageText(result.usage);
-    byId("explanation-latency").textContent = result.latency_ms == null ? "Не измерена" : `${result.latency_ms} мс`;
-    byId("explanation-mode").textContent = result.fallback ? "Серверный шаблон" : "Ответ с моделью";
-    byId("explanation-meta").hidden = false;
-    explanation.scrollIntoView({ block: "nearest" });
-  } catch {
-    if (ticket === state.explanationRequest) {
-      byId("explanation-text").textContent = "Не удалось получить объяснение. Повторите запрос позже.";
-    }
-  }
-}
-
-async function changeProfile() {
-  dismissExplanation();
-  const currentProfile = state.decision?.profile.id;
-  try {
-    await request("/api/session", { body: { profile_id: profileSelect.value } });
+    decision = await backend.load();
   } catch (error) {
-    if (currentProfile) profileSelect.value = currentProfile;
-    throw error;
+    if (error.status !== 401 || !state.profile) throw error;
+    await backend.open(state.profile.id);
+    decision = await backend.load();
   }
-  notice("snapshot-notice");
+  state.profile = decision.profile;
+  state.decision = decision;
+  state.notice = '';
+  state.refresh = false;
+  reported = new Set();
+}
+
+async function selectProfile(id) {
+  await backend.open(id);
+  state.profile = null;
   await loadRecommendations();
 }
 
-const recommendationError = "Не удалось обновить рекомендации. Повторите запрос или выберите демо-профиль.";
-
-profileSelect.addEventListener("change", () => updateScreen(changeProfile, recommendationError));
-refreshOffers.addEventListener("click", () => updateScreen(loadRecommendations, recommendationError));
-byId("close-explanation").addEventListener("click", dismissExplanation);
-
-for (const button of snapshotButtons) {
-  button.addEventListener("click", () => updateScreen(async () => {
-    const action = button.dataset.action;
-    await request("/api/demo/snapshot", { body: { action } });
-    dismissExplanation();
-    if (action === "reset") {
-      notice("snapshot-notice");
-      await loadRecommendations();
-      return;
-    }
-    notice("snapshot-notice", action === "price_change"
-      ? "Цена изменена в учебном каталоге. Откройте «Почему?», чтобы проверить карточку."
-      : "Учебный источник недоступен. Откройте «Почему?», чтобы проверить карточку.");
-  }, "Не удалось переключить сценарий. Повторите попытку."));
+async function initialize() {
+  state.profiles = await backend.profiles();
+  if (!state.profiles.length) throw new Error('No profiles returned');
+  profileSelect.innerHTML = state.profiles.map((p) =>
+    `<option value="${escape(p.id)}">${escape(p.name)}${p.name.includes(p.group) ? '' : ` · ${escape(p.group)}`}</option>`
+  ).join('');
+  await selectProfile(state.profiles[0].id);
 }
 
-const navLinks = Array.from(document.querySelectorAll(".navigation a"));
-for (const link of navLinks) {
-  link.addEventListener("click", () => {
-    for (const item of navLinks) item.removeAttribute("aria-current");
-    link.setAttribute("aria-current", "location");
-  });
+function openSettings() {
+  if (!state.profiles.length || state.busy) return;
+  profileSelect.value = state.profile?.id ?? state.profiles[0].id;
+  scenarioSelect.value = 'reset';
+  settings.querySelector('.settings-error').textContent = '';
+  settings.showModal();
+  watchImpressions();
 }
 
-updateScreen(async () => {
-  const result = await request("/api/profiles");
-  const options = result.profiles.map((profile) => {
-    const label = profile.name.includes(profile.group) ? profile.name : `${profile.name} · ${profile.group}`;
-    const option = element("option", "", label);
-    option.value = profile.id;
-    option.dataset.group = profile.group;
-    return option;
-  });
-  profileSelect.replaceChildren(...options);
-  if (!options.length) throw new Error("No demo profiles");
-  await changeProfile();
-}, "Не удалось открыть демо. Проверьте, что локальный сервер запущен, и обновите страницу.").finally(() => {
-  byId("loading").hidden = true;
+document.addEventListener('click', (event) => {
+  const trigger = event.target.closest('[data-action]');
+  if (!trigger) return;
+  const { action, id } = trigger.dataset;
+  switch (action) {
+    case 'settings': openSettings(); break;
+    case 'assistant': openAssistant(trigger); break;
+    case 'why':
+    case 'compare':
+      openAssistant(trigger);
+      submit(action, id);
+      break;
+    case 'offer': showOffer(id); break;
+    case 'order': showOrder(id); break;
+    case 'refresh': update(async () => {
+      if (state.profile) await loadRecommendations();
+      else await initialize();
+      announcements.textContent = 'Рекомендации обновлены.';
+    }); break;
+    case 'retry-agent':
+      if (state.lastFailure) submit(state.lastFailure.intent, state.lastFailure.id, true);
+      break;
+    case 'close': trigger.closest('dialog')?.close(); break;
+  }
 });
+
+document.querySelector('#settings-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  update(async () => {
+    settings.querySelector('.settings-error').textContent = '';
+    const profileId = profileSelect.value;
+    const action = scenarioSelect.value;
+    if (profileId !== state.profile?.id || !state.decision) {
+      await selectProfile(profileId);
+    } else {
+      cancelExplanation();
+      await backend.snapshot('reset');
+      await loadRecommendations();
+    }
+    if (action !== 'reset') {
+      if (offers().length) {
+        await backend.snapshot(action);
+        state.notice = action === 'price_change'
+          ? 'Цена первой карточки изменилась. Нажмите «Почему?», чтобы проверить условия.'
+          : 'Источник недоступен. Нажмите «Почему?», чтобы проверить условия.';
+      } else {
+        state.notice = 'Для этого сценария выберите профиль с рекомендациями.';
+      }
+    }
+    settings.close();
+  });
+});
+
+for (const dialog of [assistant, settings, details]) dialog.addEventListener('close', watchImpressions);
+assistant.addEventListener('close', () => {
+  if (lastAssistantTrigger?.isConnected) lastAssistantTrigger.focus();
+  else main.focus({ preventScroll: true });
+});
+window.addEventListener('hashchange', () => {
+  if (location.hash === '#main') return;
+  renderPage();
+  window.scrollTo(0, 0);
+  main.focus({ preventScroll: true });
+});
+
+document.querySelectorAll('[data-icon]').forEach((element) => { element.innerHTML = icon(element.dataset.icon); });
+update(initialize);
