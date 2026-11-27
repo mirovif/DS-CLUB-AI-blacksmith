@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from http.client import HTTPException
 from time import perf_counter
+from urllib.parse import urlsplit
 
 
 @dataclass(frozen=True)
@@ -117,7 +118,10 @@ class ChatCompletions:
             method='POST',
         )
         try:
-            opener = urllib.request.build_opener(NoRedirect())
+            handlers = [NoRedirect()]
+            if urlsplit(self.base_url).hostname in {'127.0.0.1', '::1'}:
+                handlers.append(urllib.request.ProxyHandler({}))
+            opener = urllib.request.build_opener(*handlers)
             with opener.open(request, timeout=self.timeout if timeout is None else timeout) as response:
                 payload = json.load(response)
         except urllib.error.HTTPError as error:

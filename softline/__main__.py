@@ -25,11 +25,17 @@ def model_settings():
 
     base_url = os.environ.get('SOFTLINE_LLM_BASE_URL', POLZA_URL).rstrip('/')
     endpoint = urlsplit(base_url)
-    if endpoint.scheme != 'https' or not endpoint.hostname or endpoint.username or endpoint.query or endpoint.fragment:
-        raise ValueError('SOFTLINE_LLM_BASE_URL должен быть HTTPS-адресом API без учётных данных.')
-    model_id = os.environ.get('SOFTLINE_LLM_MODEL', POLZA_MODEL)
+    local = endpoint.scheme == 'http' and endpoint.hostname in {'127.0.0.1', '::1'}
+    if ((endpoint.scheme != 'https' and not local) or not endpoint.hostname
+            or endpoint.username is not None or endpoint.password is not None or endpoint.query or endpoint.fragment):
+        raise ValueError('Укажите HTTPS-адрес API или HTTP-адрес на 127.0.0.1 или ::1 без учётных данных.')
+    model_id = os.environ.get('SOFTLINE_LLM_MODEL') or (None if local else POLZA_MODEL)
+    if not model_id:
+        raise ValueError('Для локальной модели задайте SOFTLINE_LLM_MODEL.')
     key = os.environ.get('SOFTLINE_LLM_API_KEY')
-    if not key and base_url == POLZA_URL:
+    if local:
+        key = 'local'
+    elif not key and base_url == POLZA_URL:
         key = os.environ.get('POLZA_API_KEY')
     if not key:
         raise ValueError('Для живой модели задайте ключ в SOFTLINE_LLM_API_KEY или POLZA_API_KEY.')
