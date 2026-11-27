@@ -1,7 +1,10 @@
 import json
+import os
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from softline.__main__ import model_settings
 from softline.agent import ToolAgent
 from softline.app import DemoService
 from softline.explanations import Completion
@@ -9,6 +12,29 @@ from softline.explanations import Completion
 
 FIXTURE = json.loads((Path(__file__).resolve().parents[1] / 'data/demo.json').read_text(encoding='utf-8'))
 USAGE = {'prompt_tokens': 30, 'completion_tokens': 5, 'prompt_tokens_details': {'cached_tokens': 0}}
+
+
+class ModelSettingsTests(unittest.TestCase):
+    def test_local_provider_uses_placeholder_instead_of_cloud_key(self):
+        with patch.dict(os.environ, {
+            'SOFTLINE_LLM_BASE_URL': 'http://127.0.0.1:11434/v1',
+            'SOFTLINE_LLM_MODEL': 'local-model',
+            'SOFTLINE_LLM_API_KEY': 'cloud-example',
+        }, clear=True):
+            agent, tariff = model_settings()
+        self.assertEqual(agent.model, 'local-model')
+        self.assertEqual(agent.transport.key, 'local')
+        self.assertIsNone(tariff)
+
+    def test_http_provider_must_be_local_and_local_model_must_be_explicit(self):
+        for url, error in (
+            ('http://example.org/v1', 'HTTPS'),
+            ('http://127.0.0.1:11434/v1', 'SOFTLINE_LLM_MODEL'),
+            ('http://name:pass@127.0.0.1:11434/v1', 'без учётных данных'),
+        ):
+            with self.subTest(url=url), patch.dict(os.environ, {'SOFTLINE_LLM_BASE_URL': url}, clear=True):
+                with self.assertRaisesRegex(ValueError, error):
+                    model_settings()
 
 
 def calls(*requests):

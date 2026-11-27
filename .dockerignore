@@ -1,0 +1,11 @@
+*
+!Dockerfile
+!requirements.txt
+!data/
+!data/demo.json
+!data/public_relations.json
+!softline/
+!softline/**
+!softline_candidates/
+!softline_candidates/**
+**/__pycache__/
