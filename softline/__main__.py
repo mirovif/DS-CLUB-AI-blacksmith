@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
 
+from .database import DatabaseUnavailable
+
 
 DATA = Path(__file__).resolve().parents[1] / 'data'
 FEED_URL = 'https://store.softline.ru/feeds/Mindbox.yml.gz'
@@ -51,12 +53,20 @@ def model_settings():
 
 def service(live, journal=None):
     from .app import DemoService
+    from .database import PostgresStore
+    from .demo_catalog import DemoCatalog
 
     fixture = json.loads((DATA / 'demo.json').read_text(encoding='utf-8'))
     model, tariff = model_settings() if live else (None, None)
+    dsn = os.environ.get('DATABASE_URL')
+    store = PostgresStore(dsn) if dsn else None
+    if store:
+        store.initialize(fixture['profiles'])
+        journal = None
     if journal:
         journal.parent.mkdir(parents=True, exist_ok=True)
-    return DemoService(fixture, model=model, tariff=tariff, journal=journal)
+    return DemoService(fixture, model=model, tariff=tariff, journal=journal,
+                       store=store, catalog=DemoCatalog(fixture))
 
 
 def emit(value, output):
@@ -72,7 +82,7 @@ def emit(value, output):
 def serve(args):
     from .app import create_server
 
-    with create_server(service(args.live, args.journal), args.port) as http:
+    with create_server(service(args.live, args.journal), args.port, host=args.host) as http:
         print(f'Витрина Softline · http://127.0.0.1:{http.server_port}', flush=True)
         http.serve_forever()
 
@@ -89,9 +99,10 @@ def probe(args):
 
 def agent_eval(args):
     from .agent_eval import evaluate_agent
+    from .demo_catalog import DemoCatalog
 
     fixture = json.loads((DATA / 'demo.json').read_text(encoding='utf-8'))
-    report = evaluate_agent(fixture)
+    report = evaluate_agent(fixture, catalog=DemoCatalog(fixture))
     emit(report, args.output)
     return 0 if report['summary']['passed'] == report['summary']['total'] else 1
 
@@ -123,6 +134,7 @@ def main():
     commands = parser.add_subparsers(dest='command', required=True)
 
     web = commands.add_parser('serve', help='запустить синтетическую витрину')
+    web.add_argument('--host', default='127.0.0.1')
     web.add_argument('--port', type=int, default=8765)
     web.add_argument('--live', action='store_true', help='вызвать LLM только по нажатию на объяснение')
     web.add_argument('--journal', type=Path, default=Path('var/demo-events.jsonl'))
@@ -159,7 +171,8 @@ def main():
     args = parser.parse_args()
     try:
         return args.handler(args) or 0
-    except (OSError, TypeError, ValueError, KeyError, InvalidOperation, ParseError, BadZipFile, EOFError) as error:
+    except (OSError, TypeError, ValueError, KeyError, InvalidOperation, ParseError, BadZipFile, EOFError,
+            DatabaseUnavailable) as error:
         print(f'Ошибка · {error}', file=sys.stderr)
         return 1
     except KeyboardInterrupt:

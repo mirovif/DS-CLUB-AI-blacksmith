@@ -15,6 +15,7 @@ from time import perf_counter
 from urllib.parse import urlsplit
 
 from .agent import ToolAgent
+from .database import DatabaseUnavailable
 from .explanations import explain
 from .recommendation import recommend
 
@@ -41,16 +42,17 @@ class Decision:
 
 @dataclass
 class Session:
-    profile: dict
+    profile_id: str
     decision: Decision | None = None
     overrides: dict = field(default_factory=dict)
     source_down: bool = False
 
 
 class DemoService:
-    def __init__(self, fixture, *, model=None, tariff=None, journal=None):
+    def __init__(self, fixture, *, model=None, tariff=None, journal=None, store=None, catalog=None):
         self.fixture = deepcopy(fixture)
         self.profiles = {profile['id']: profile for profile in self.fixture['profiles']}
+        self.offers = {offer['offer_id']: offer for offer in self.fixture['offers']}
         self.evidence = {link['source_url']: link for link in self.fixture['relations']
                          if link['source_url'].startswith('/evidence/')}
         self.sessions = OrderedDict()
@@ -58,41 +60,67 @@ class DemoService:
         self.model = model
         self.tariff = tariff
         self.journal = Path(journal) if journal else None
+        self.store = store
+        self.catalog = catalog
         self.lock = RLock()
 
     def record(self, event, decision_id, **details):
-        row = {'event': event, 'decision_id': decision_id, 'at': timestamp(), **details}
-        self.events.append(row)
+        self.record_events(event, decision_id, [details])
+
+    def record_events(self, event, decision_id, details):
+        if not details:
+            return
+        at = timestamp()
+        if self.store:
+            self.store.record([(at, event, decision_id, detail) for detail in details])
+        rows = [{'event': event, 'decision_id': decision_id, 'at': at, **detail} for detail in details]
         if self.journal:
             with self.journal.open('a', encoding='utf-8') as stream:
-                stream.write(json.dumps(row, ensure_ascii=False) + '\n')
+                stream.writelines(json.dumps(row, ensure_ascii=False) + '\n' for row in rows)
+        self.events.extend(rows)
+
+    def list_profiles(self):
+        if self.store:
+            return self.store.list_profiles()
+        return [{key: item[key] for key in ('id', 'name', 'group')} for item in self.profiles.values()]
+
+    def profile(self, profile_id):
+        return self.store.profile(profile_id) if self.store else self.profiles[profile_id]
+
+    def ping(self):
+        if self.store:
+            self.store.ping()
 
     def open_session(self, profile_id):
+        self.profile(profile_id)
         with self.lock:
             session_id = token_urlsafe(24)
-            self.sessions[session_id] = Session(self.profiles[profile_id])
+            self.sessions[session_id] = Session(profile_id)
             if len(self.sessions) > 256:
                 self.sessions.popitem(last=False)
             return session_id
 
-    def selection(self, session):
+    def selection(self, session, profile):
         if session.source_down:
             return {'cards': [], 'rejected': [], 'graph': {'nodes': [], 'edges': []}}
-        offers = [session.overrides.get(offer['offer_id'], offer) for offer in self.fixture['offers']]
-        return recommend(session.profile, offers, self.fixture['relations'])
+        if self.catalog:
+            return self.catalog.select(profile, session.overrides)
+        offers = self.offers | session.overrides
+        return recommend(profile, offers.values(), self.fixture['relations'])
 
     def recommendations(self, session_id):
         with self.lock:
             session = self.sessions[session_id]
-            selection = self.selection(session)
+            profile = self.profile(session.profile_id)
+            selection = self.selection(session, profile)
             cards = [dict(card, offer_ref=token_urlsafe(18)) for card in selection['cards']]
             decision = Decision(token_urlsafe(18), cards)
-            session.decision = decision
-            self.record('recommendation_decision', decision.id, profile_id=session.profile['id'],
+            self.record('recommendation_decision', decision.id, profile_id=session.profile_id,
                         mode='B1', offers=[card['offer_id'] for card in cards],
-                        rejected=[{key: item[key] for key in ('offer_id', 'reason_code')}
+                        rejected=[{key: item[key] for key in ('offer_id', 'item_id', 'reason_code') if key in item}
                                   for item in selection['rejected']], source_down=session.source_down)
-            return {'profile': session.profile, 'decision_id': decision.id, 'mode': 'B1',
+            session.decision = decision
+            return {'profile': profile, 'decision_id': decision.id, 'mode': 'B1',
                     **selection, 'cards': cards}
 
     def impressions(self, session_id, decision_id, offer_refs):
@@ -101,11 +129,9 @@ class DemoService:
             if decision is None or decision.id != decision_id:
                 return
             shown = set(offer_refs) - decision.impressions
-            for card in decision.cards:
-                ref = card['offer_ref']
-                if ref in shown:
-                    decision.impressions.add(ref)
-                    self.record('impression', decision.id, offer_id=card['offer_id'], offer_ref=ref)
+            cards = [card for card in decision.cards if card['offer_ref'] in shown]
+            self.record_events('impression', decision.id, [{'offer_id': card['offer_id']} for card in cards])
+            decision.impressions.update(card['offer_ref'] for card in cards)
 
     def change_snapshot(self, session_id, action):
         with self.lock:
@@ -117,13 +143,16 @@ class DemoService:
                 session.source_down = True
             elif action == 'price_change' and session.decision and session.decision.cards:
                 offer_id = session.decision.cards[0]['offer_id']
-                baseline = next(item for item in self.fixture['offers'] if item['offer_id'] == offer_id)
-                offer = session.overrides.get(offer_id, baseline)
+                offer = session.overrides.get(offer_id, self.offers[offer_id])
                 session.overrides[offer_id] = dict(offer, amount=offer['amount'] + 150,
                                                   version=token_urlsafe(10), checked_at=timestamp())
 
     def current_cards(self, session, cards):
-        live = {card['offer_id']: card for card in self.selection(session)['cards']}
+        try:
+            profile = self.profile(session.profile_id)
+        except KeyError:
+            return [card['offer_ref'] for card in cards]
+        live = {card['offer_id']: card for card in self.selection(session, profile)['cards']}
         stale = [card['offer_ref'] for card in cards
                  if card['offer_id'] not in live or live[card['offer_id']]['version'] != card['version']]
         return stale
@@ -160,10 +189,9 @@ class DemoService:
             model = partial(model, check=check_offer)
         response = explain(cards, intent, model=model, tariff=self.tariff)
         with self.lock:
-            stale = self.current_cards(session, cards)
             if self.sessions.get(session_id) is not session or session.decision is not decision:
                 response = {**response, **self.decline('forbidden', [])}
-            elif stale:
+            elif stale := self.current_cards(session, cards):
                 status = 'unavailable' if session.source_down else 'changed'
                 response = {**response, **self.decline(status, stale)}
             return self.finish_explanation(response, started, decision.id, primary['offer_id'], intent)
@@ -196,7 +224,7 @@ class DemoService:
         return dict(result, request_id=request_id)
 
 
-def create_server(service, port=8765):
+def create_server(service, port=8765, *, host='127.0.0.1'):
     class Handler(BaseHTTPRequestHandler):
         def reply(self, data, status=200, content_type='application/json; charset=utf-8', cookie=None):
             body = data if isinstance(data, bytes) else json.dumps(data, ensure_ascii=False).encode()
@@ -231,7 +259,12 @@ def create_server(service, port=8765):
             return value
 
         def do_GET(self):
-            path = urlsplit(self.path).path
+            try:
+                self.dispatch_get(urlsplit(self.path).path)
+            except DatabaseUnavailable as error:
+                self.reply({'error': str(error)}, status=503)
+
+        def dispatch_get(self, path):
             if path in ASSETS:
                 filename, content_type = ASSETS[path]
                 try:
@@ -239,9 +272,10 @@ def create_server(service, port=8765):
                 except FileNotFoundError:
                     pass
             elif path == '/api/profiles':
-                profiles = [{key: item[key] for key in ('id', 'name', 'group')}
-                            for item in service.profiles.values()]
-                return self.reply({'profiles': profiles})
+                return self.reply({'profiles': service.list_profiles()})
+            elif path == '/healthz':
+                service.ping()
+                return self.reply({'status': 'ok'})
             elif path == '/api/recommendations':
                 try:
                     return self.reply(service.recommendations(self.session_id()))
@@ -259,6 +293,8 @@ def create_server(service, port=8765):
                 return self.dispatch_post(urlsplit(self.path).path, body, self.session_id())
             except (KeyError, TypeError, ValueError):
                 return self.reply({'error': 'Проверьте поля запроса или выберите профиль.'}, status=400)
+            except DatabaseUnavailable as error:
+                return self.reply({'error': str(error)}, status=503)
 
         def dispatch_post(self, path, body, session):
             if path == '/api/session':
@@ -283,4 +319,4 @@ def create_server(service, port=8765):
                 return self.reply(result, status=403 if result['status'] == 'forbidden' else 200)
             return self.reply({'error': 'Страница не найдена.'}, status=404)
 
-    return ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    return ThreadingHTTPServer((host, port), Handler)

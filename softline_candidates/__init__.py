@@ -31,6 +31,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from math import isfinite
 from decimal import Decimal
 from typing import Iterable, Literal
 
@@ -78,8 +79,11 @@ class Rule:
     anchor_skus: tuple[str, ...] = ()
     target_group_id: str = ""
     offer_requirements: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    priority: float = 0.0
 
     def __post_init__(self):
+        if not isfinite(self.priority) or self.priority < 0:
+            raise ValueError("Catalog priority must be finite and nonnegative")
         has_offer_key = bool(self.target_vendor and self.target_name)
         if has_offer_key == bool(self.target_item_id):
             raise ValueError("Specify a sales item or an exact vendor and offer name")
@@ -277,6 +281,7 @@ class CandidateService:
             "source": "catalog_rule", "rule_id": rule.rule_id, "anchor_item_id": anchor,
             "relation_type": rule.relation_type, "compatibility": state,
             "fact": rule.fact, "source_url": rule.source_url, "verified_on": rule.verified_on.isoformat(),
+            "priority": rule.priority,
             "supporting_urls": rule.supporting_urls,
             "conditions": rule.requirements, "missing_conditions": missing,
             "mismatched_conditions": mismatched,

@@ -4,6 +4,8 @@ from collections import defaultdict, deque
 from collections.abc import Iterable
 from datetime import datetime
 from functools import lru_cache
+from hashlib import sha256
+import json
 from math import isfinite
 
 from softline.ranking import TOP_K, purchase_neighbors, rank_candidates
@@ -104,9 +106,14 @@ def _storefront_card(candidate: dict) -> dict:
     """Expose approved facts in the shape consumed by softline.explanations.explain."""
     currency = candidate["currency"]
     amount = candidate["amount"]
+    primary = candidate["evidence"][0]
+    version_data = (candidate["snapshot_id"], amount, currency, candidate["evidence"])
+    version = sha256(json.dumps(version_data, sort_keys=True).encode()).hexdigest()
     return candidate | {
-        "version": candidate["snapshot_id"],
-        "fact": candidate["evidence"][0]["fact"],
+        "version": version,
+        "fact": primary["fact"],
+        "source_url": primary["source_url"],
+        "relation_type": primary["relation_type"],
         "amount": float(amount),
         "amount_decimal": amount,
         "currency": "RUB" if currency == "RUR" else currency,
@@ -124,6 +131,12 @@ def rank_admitted(context: Context, pool: list[dict], mode: str, purchase_index=
         features = ranking_features(context, pool, purchase_index)
         return [by_item[item] for item in rank_with_text(features, text_weight)[:TOP_K]]
     rank_context = {"purchases": [{"item_id": item} for item in context.history]}
+    if mode == "demo":
+        prioritized = []
+        for row in pool:
+            evidence = sorted(row["evidence"], key=lambda fact: -fact.get("priority", 0))
+            prioritized.append(row | {"evidence": evidence, "priority": evidence[0].get("priority", 0)})
+        pool = prioritized
     ranked = rank_candidates(rank_context, pool, purchase_index,
                              **(HISTORY_PARAMETERS if mode == "backtest" else {}))
     return [_storefront_card(row) for row in ranked] if mode == "demo" else ranked

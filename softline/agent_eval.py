@@ -122,8 +122,8 @@ def check_response(scenario, result, cards):
     return result['text'].splitlines() == statements
 
 
-def run_scenario(fixture, scenario):
-    demo = DemoService(fixture, tariff=SIMULATED_TARIFF)
+def run_scenario(fixture, scenario, catalog):
+    demo = DemoService(fixture, tariff=SIMULATED_TARIFF, catalog=catalog)
     session = demo.open_session(scenario.profile)
     cards = demo.recommendations(session)['cards']
     cards = cards[:1] if scenario.intent == 'why' else cards[:3]
@@ -143,8 +143,8 @@ def run_scenario(fixture, scenario):
     }
 
 
-def evaluate_agent(fixture):
-    results = [run_scenario(fixture, scenario) for scenario in SCENARIOS]
+def evaluate_agent(fixture, *, catalog=None):
+    results = [run_scenario(fixture, scenario, catalog) for scenario in SCENARIOS]
 
     def score(rows):
         return {'passed': sum(row['passed'] for row in rows), 'total': len(rows)}
