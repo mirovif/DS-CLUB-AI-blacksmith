@@ -2,17 +2,16 @@
 
 from collections.abc import Iterable
 from functools import lru_cache
-from types import MappingProxyType
+from math import isfinite
 
-from softline.ranking import purchase_neighbors, rank_candidates
+from softline.ranking import TOP_K, purchase_neighbors, rank_candidates
 
 from . import CandidateService, Context, Neighbor, TEXT_SOURCE
 from .catalog import CatalogSnapshot
 from .sequential import CO_PURCHASE, LIMIT, hybrid_item_order
 from .text_candidate_experiment import HISTORICAL_SLOTS, merge_with_text
+from .text_reranking import HISTORY_PARAMETERS, rank_with_text, ranking_features
 from .text_search import TfidfIndex
-
-HISTORY_PARAMETERS = MappingProxyType({"history_weight": 1, "smoothing": 10, "sequence_weight": 0})
 
 
 def basket_neighbors(index, history) -> list[Neighbor]:
@@ -75,8 +74,15 @@ def _storefront_card(candidate: dict) -> dict:
     }
 
 
-def rank_admitted(context: Context, pool: list[dict], mode: str, purchase_index=None) -> list[dict]:
-    """Pass the admitted candidates to the unchanged team ranker."""
+def rank_admitted(context: Context, pool: list[dict], mode: str, purchase_index=None, *,
+                  text_weight: float = 0.0) -> list[dict]:
+    """Rank the admitted historical pool or render the eligible demo offers."""
+    if not isfinite(text_weight) or not 0 <= text_weight <= 1:
+        raise ValueError("text_weight must be finite and in [0, 1]")
+    if mode == "backtest" and text_weight and any(row["text_signals"] for row in pool):
+        by_item = {row["item_id"]: row for row in pool}
+        features = ranking_features(context, pool, purchase_index)
+        return [by_item[item] for item in rank_with_text(features, text_weight)[:TOP_K]]
     rank_context = {"purchases": [{"item_id": item} for item in context.history]}
     ranked = rank_candidates(rank_context, pool, purchase_index,
                              **(HISTORY_PARAMETERS if mode == "backtest" else {}))
@@ -85,12 +91,13 @@ def rank_admitted(context: Context, pool: list[dict], mode: str, purchase_index=
 
 def build_and_rank(service: CandidateService, context: Context, neighbors: Iterable[Neighbor],
                    snapshot: CatalogSnapshot, mode: str, *, as_of, purchase_index=None,
-                   limit_retrieval: bool = False) -> dict:
-    """Run admission, optionally cap historical offline retrieval, then rank it once."""
+                   limit_retrieval: bool = False, text_weight: float = 0.0) -> dict:
+    """Admit candidates, assemble the pool, and optionally add a historical TF-IDF bonus."""
     result = service.build_candidates(context, neighbors, snapshot, mode, as_of=as_of)
     pool = result["candidates"]
     if limit_retrieval:
         if mode != "backtest":
             raise ValueError("The retrieval limit is defined for the historical experiment only")
         pool = assemble_retrieval_pool(pool, purchase_index.popularity if purchase_index is not None else {})
-    return result | {"ranker_pool": pool, "cards": rank_admitted(context, pool, mode, purchase_index)}
+    cards = rank_admitted(context, pool, mode, purchase_index, text_weight=text_weight)
+    return result | {"ranker_pool": pool, "cards": cards}
