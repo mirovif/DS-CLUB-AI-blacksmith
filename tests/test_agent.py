@@ -4,10 +4,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from softline.__main__ import model_settings
+from softline.__main__ import model_settings, service
 from softline.agent import ToolAgent
 from softline.app import DemoService
-from softline.explanations import Completion
+from softline.explanations import ChatCompletions, Completion
+from softline.ollama import OllamaStructuredWhy
 
 
 FIXTURE = json.loads((Path(__file__).resolve().parents[1] / 'data/demo.json').read_text(encoding='utf-8'))
@@ -35,6 +36,54 @@ class ModelSettingsTests(unittest.TestCase):
             with self.subTest(url=url), patch.dict(os.environ, {'SOFTLINE_LLM_BASE_URL': url}, clear=True):
                 with self.assertRaisesRegex(ValueError, error):
                     model_settings()
+
+
+class OllamaStructuredTests(unittest.TestCase):
+    def test_explicit_mode_selects_local_qwen_without_configuration_or_key(self):
+        with patch.dict(os.environ, {}, clear=True):
+            agent, tariff = model_settings(ollama=True)
+        self.assertIsInstance(agent.transport, OllamaStructuredWhy)
+        self.assertEqual(agent.transport.base_url, "http://127.0.0.1:11434/v1")
+        self.assertEqual(agent.model, "qwen3:4b")
+        self.assertIsNone(tariff)
+        with patch.dict(os.environ, {"SOFTLINE_LLM_BASE_URL": "https://example.org/v1"}, clear=True):
+            with self.assertRaisesRegex(ValueError, "локальный HTTP"):
+                model_settings(ollama=True)
+
+    def test_structured_choices_use_candidate_tools_and_bind_final_evidence(self):
+        def answer(messages, *, timeout, options):
+            schema = options["response_format"]["json_schema"]["schema"]["properties"]
+            if "tool" in schema:
+                tool, = schema["tool"]["enum"]
+                proposal = {"tool": tool, "offer_key": "selected"}
+            else:
+                evidence, = schema["evidence_ids"]["items"]["enum"]
+                self.assertIn(evidence, messages[1]["content"])
+                proposal = {"template_id": "why_compact", "evidence_ids": [evidence]}
+            return Completion({"content": json.dumps(proposal)}, USAGE)
+
+        with patch.dict(os.environ, {}, clear=True):
+            demo = service(True, ollama=True)
+        session = demo.open_session("b2b")
+        card = next(row for row in demo.recommendations(session)["cards"] if row["item_id"] is None)
+        with patch.object(ChatCompletions, "complete", side_effect=answer) as provider:
+            outcome = demo.explanation(session, card["offer_ref"], "why")
+
+        self.assertEqual(provider.call_count, 3)
+        self.assertFalse(outcome["fallback"])
+        self.assertEqual(outcome["model_status"], "ok")
+        self.assertEqual([(row["name"], row["status"], row["offer_id"]) for row in outcome["tool_trace"]], [
+            ("check_offer", "ok", card["offer_id"]), ("get_offer_evidence", "ok", card["offer_id"]),
+        ])
+        self.assertIn(card["fact"], outcome["text"])
+
+    def test_comparison_keeps_native_tool_protocol(self):
+        transport = OllamaStructuredWhy("http://127.0.0.1:11434/v1", "qwen3:4b", "local")
+        messages = [{"role": "system", "content": "compare"},
+                    {"role": "user", "content": '{"intent":"compare","offer_key":"selected"}'}]
+        with patch.object(ChatCompletions, "complete", return_value=Completion(None, None)) as native:
+            transport.complete(messages, tools=[{"function": "get_alternatives"}], timeout=2)
+        native.assert_called_once_with(messages, tools=[{"function": "get_alternatives"}], timeout=2)
 
 
 def calls(*requests):

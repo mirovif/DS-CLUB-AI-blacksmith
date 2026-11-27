@@ -17,19 +17,28 @@ DATA = Path(__file__).resolve().parents[1] / 'data'
 FEED_URL = 'https://store.softline.ru/feeds/Mindbox.yml.gz'
 POLZA_URL = 'https://polza.ai/api/v1'
 POLZA_MODEL = 'deepseek/deepseek-v4.1-flash-1017'
+OLLAMA_URL = 'http://127.0.0.1:11434/v1'
+OLLAMA_MODEL = 'qwen3:4b'
 
 
-def model_settings():
+def model_settings(*, ollama=False):
     from .agent import ToolAgent
     from .explanations import ChatCompletions, Tariff
+    from .ollama import OllamaStructuredWhy
 
-    base_url = os.environ.get('SOFTLINE_LLM_BASE_URL', POLZA_URL).rstrip('/')
+    default_url = OLLAMA_URL if ollama else POLZA_URL
+    base_url = os.environ.get('SOFTLINE_LLM_BASE_URL', default_url).rstrip('/')
     endpoint = urlsplit(base_url)
     local = endpoint.scheme == 'http' and endpoint.hostname in {'127.0.0.1', '::1'}
     if ((endpoint.scheme != 'https' and not local) or not endpoint.hostname
             or endpoint.username is not None or endpoint.password is not None or endpoint.query or endpoint.fragment):
         raise ValueError('Укажите HTTPS-адрес API или HTTP-адрес на 127.0.0.1 или ::1 без учётных данных.')
-    model_id = os.environ.get('SOFTLINE_LLM_MODEL') or (None if local else POLZA_MODEL)
+    if ollama and not local:
+        raise ValueError('Режим --ollama требует локальный HTTP-адрес на 127.0.0.1 или ::1.')
+    default_model = None if local else POLZA_MODEL
+    model_id = os.environ.get('SOFTLINE_LLM_MODEL') or (OLLAMA_MODEL if ollama else default_model)
+    if ollama and model_id != OLLAMA_MODEL:
+        raise ValueError('Режим --ollama настроен для модели qwen3:4b.')
     if not model_id:
         raise ValueError('Для локальной модели задайте SOFTLINE_LLM_MODEL.')
     key = os.environ.get('SOFTLINE_LLM_API_KEY')
@@ -54,7 +63,8 @@ def model_settings():
     timeout = float(os.environ.get('SOFTLINE_LLM_TIMEOUT', '15'))
     if not 0 < timeout <= 60:
         raise ValueError('SOFTLINE_LLM_TIMEOUT должен быть больше нуля и не выше 60 секунд.')
-    return ToolAgent(ChatCompletions(base_url, model_id, key, timeout)), tariff
+    transport = OllamaStructuredWhy if ollama else ChatCompletions
+    return ToolAgent(transport(base_url, model_id, key, timeout)), tariff
 
 
 def load_demo_catalog(fixture):
@@ -64,12 +74,14 @@ def load_demo_catalog(fixture):
     return DemoCatalog(fixture, training=training)
 
 
-def service(live, journal=None):
+def service(live, journal=None, *, ollama=False):
     from .app import DemoService
     from .database import PostgresStore
 
+    if ollama and not live:
+        raise ValueError('Используйте --ollama вместе с --live.')
     fixture = json.loads((DATA / 'demo.json').read_text(encoding='utf-8'))
-    model, tariff = model_settings() if live else (None, None)
+    model, tariff = model_settings(ollama=ollama) if live else (None, None)
     dsn = os.environ.get('DATABASE_URL')
     store = PostgresStore(dsn) if dsn else None
     if store:
@@ -94,7 +106,7 @@ def emit(value, output):
 def serve(args):
     from .app import create_server
 
-    with create_server(service(args.live, args.journal), args.port, host=args.host) as http:
+    with create_server(service(args.live, args.journal, ollama=args.ollama), args.port, host=args.host) as http:
         print(f'Витрина Softline · http://127.0.0.1:{http.server_port}', flush=True)
         http.serve_forever()
 
@@ -148,6 +160,7 @@ def main():
     web.add_argument('--host', default='127.0.0.1')
     web.add_argument('--port', type=int, default=8765)
     web.add_argument('--live', action='store_true', help='вызвать LLM только по нажатию на объяснение')
+    web.add_argument('--ollama', action='store_true', help='структурированные ответы Ollama qwen3:4b для «Почему?»')
     web.add_argument('--journal', type=Path, default=Path('var/demo-events.jsonl'))
     web.set_defaults(handler=serve)
 

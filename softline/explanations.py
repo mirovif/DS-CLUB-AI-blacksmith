@@ -102,10 +102,11 @@ class ChatCompletions:
     key: str = field(repr=False)
     timeout: float = 15.0
 
-    def complete(self, messages, *, tools=None, timeout=None):
-        options = {'tools': tools, 'tool_choice': 'auto'} if tools else {
-            'response_format': {'type': 'json_object'},
-        }
+    def complete(self, messages, *, tools=None, timeout=None, options=None):
+        if options is None:
+            options = {'tools': tools, 'tool_choice': 'auto'} if tools else {
+                'response_format': {'type': 'json_object'},
+            }
         request = urllib.request.Request(
             f'{self.base_url.rstrip("/")}/chat/completions',
             data=json.dumps({
