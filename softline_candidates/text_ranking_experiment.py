@@ -79,12 +79,18 @@ class Request:
     features: dict[str, RankFeature]
 
 
-def find_requests(data, snapshot, validation):
+def fit_ranking_sources(sales, cutoff):
+    train_sales = [row for row in sales if row["order_week"] <= cutoff]
+    index = PurchaseIndex.from_sales(train_sales, cutoff)
+    sequence, text = fit_sources(train_sales, cutoff)
+    return index, sequence, text
+
+
+def find_requests(data, snapshot, validation, *, weights=WEIGHTS, fitted=None):
     cutoff, start, end = [date.isoformat() for date in (validation.fit_end, validation.start, validation.end)]
-    index = PurchaseIndex.from_sales(data.sales, cutoff)
+    index, sequence, text = fitted if fitted is not None else fit_ranking_sources(data.sales, cutoff)
     targets = _targets(data.sales, index.history, start, end)
     cohorts = cohort_split(targets, index.history, data.profiles)
-    sequence, text = fit_sources(data.sales, cutoff)
     service = CandidateService(())
     as_of = datetime.fromisoformat(start).replace(tzinfo=MOSCOW)
     requests = {}
@@ -96,7 +102,7 @@ def find_requests(data, snapshot, validation):
         pool = assemble_retrieval_pool(admitted, index.popularity)
         features = ranking_features(context, pool, index)
         control = complete_control_order(context, pool, index)
-        orders = {weight: rank_with_text(features, weight) for weight in WEIGHTS}
+        orders = {weight: rank_with_text(features, weight) for weight in weights}
         if orders[0.0] != control:
             raise ValueError("The zero-weight wrapper changed the complete control order")
         requests[client] = Request(targets[client], {data.items[key]["product_group"] for key in seen},
