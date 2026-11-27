@@ -14,23 +14,59 @@
   <a class="skip" href="#main">К содержанию</a>
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand" href="#overview" aria-label="Softline, главная кабинета">soft<span>line</span><i></i></a>
-      <span class="header-divider"></span>
-      <span class="header-label">Личный кабинет</span>
-      <button class="profile-control" type="button" data-action="settings"></button>
+      <a class="brand" href="#overview" aria-label="Софтлайн, главная кабинета">
+        <span class="brand-name">софт<b>лайн</b></span><small>Цифровой актив</small>
+      </a>
+      <a class="catalog-link" href="https://store.softline.ru/catalog/"><span data-icon="menu"></span>Каталог</a>
+      <form class="catalog-search" role="search" aria-label="Поиск по кабинету">
+        <label class="sr-only" for="search-query">Название продукта или артикул</label>
+        <input id="search-query" name="q" type="search" placeholder="Название продукта или артикул" required>
+        <button type="submit" aria-label="Найти" data-icon="search"></button>
+      </form>
+      <address class="shop-contact">
+        <a href="tel:+78002000860">8 (800) 200-08-60</a>
+        <a href="mailto:store@softline.com">store@softline.com</a>
+      </address>
+      <div class="shop-tools">
+        <button class="profile-control" type="button" data-action="settings"><span data-icon="user"></span>Профиль</button>
+        <a href="#favorites"><span data-icon="heart"></span>Избранное</a>
+        <a href="#cart"><span data-icon="cart"></span>Корзина</a>
+      </div>
     </div>
+    <nav class="store-navigation" aria-label="Разделы магазина">
+      <a href="https://store.softline.ru/specials/"><span data-icon="tag"></span>Акции</a>
+      <a href="mailto:sales.s@softline.com?subject=Запрос%20КП"><span data-icon="mail"></span>Запросить КП</a>
+      <a href="#recommendations"><span data-icon="sparkles"></span>ИИ</a>
+      <a href="https://store.softline.ru/vendors/">Производители</a>
+      <a href="https://store.softline.ru/ofisnie-programmi/">Офисное ПО</a>
+      <a href="https://store.softline.ru/antivirusi-bezopasnost/antivirusi-organizatsii/">Антивирусы</a>
+      <a href="https://store.softline.ru/security/">Защита информации</a>
+      <a href="https://store.softline.ru/computers/">Компьютеры</a>
+      <a href="https://store.softline.ru/blog/">Блог</a>
+      <a href="https://softline.ru/">Услуги и решения <span data-icon="external"></span></a>
+      <a href="https://softline.ru/">Softline.ru <span data-icon="external"></span></a>
+    </nav>
   </header>
   <div class="shell">
     <aside class="sidebar">
+      <div class="sidebar-account"></div>
       <nav class="navigation" aria-label="Личный кабинет">
-        <a href="#overview" data-nav="overview"><span data-icon="home"></span>Обзор</a>
-        <a href="#orders" data-nav="orders"><span data-icon="package"></span>Мои покупки</a>
+        <a href="#overview" data-nav="overview"><span data-icon="home"></span>Главная</a>
+        <a href="#billing" data-nav="billing"><span data-icon="card"></span>Счета и платежи</a>
+        <a href="#keys" data-nav="keys"><span data-icon="key"></span>Ключи и дистрибутивы</a>
+        <a href="#orders" data-nav="orders"><span data-icon="grid"></span>Продукты</a>
+        <a href="#trials" data-nav="trials"><span data-icon="tag"></span>Пробные лицензии</a>
+        <a href="#contacts" data-nav="contacts"><span data-icon="book"></span>Контакты</a>
+        <a href="#notifications" data-nav="notifications"><span data-icon="bell"></span>Уведомления</a>
         <a href="#recommendations" data-nav="recommendations"><span data-icon="sparkles"></span>Рекомендации</a>
+        <button type="button" data-action="settings"><span data-icon="user"></span>Профиль</button>
+        <a href="#subscriptions" data-nav="subscriptions"><span data-icon="calendar"></span>Подписки</a>
       </nav>
       <div class="demo-control">
         <button class="demo-button" type="button" data-action="settings">
           <span data-icon="sliders"></span><span>Демо-режим</span><span data-icon="chevron"></span>
         </button>
+        <a class="store-link" href="https://store.softline.ru/"><span data-icon="store"></span>Интернет-магазин</a>
       </div>
     </aside>
     <main id="main" tabindex="-1"><noscript>Для работы кабинета включите JavaScript.</noscript></main>

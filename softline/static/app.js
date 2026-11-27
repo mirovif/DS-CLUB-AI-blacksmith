@@ -1,6 +1,21 @@
 'use strict';
 
 const paths = {
+  menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>',
+  user: '<circle cx="12" cy="8" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/>',
+  heart: '<path d="M20.8 5.7a5.1 5.1 0 0 0-7.2 0L12 7.3l-1.6-1.6a5.1 5.1 0 1 0-7.2 7.2L12 21l8.8-8.1a5.1 5.1 0 0 0 0-7.2Z"/>',
+  cart: '<path d="M2 3h3l3 12h11l3-9H6"/><circle cx="9" cy="20" r="1"/><circle cx="18" cy="20" r="1"/>',
+  tag: '<path d="M3 3h8l10 10-8 8L3 11zM7 7h.01"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 7 9-7"/>',
+  external: '<path d="M12 5h7v7M19 5l-9 9M8 5H5v14h14v-3"/>',
+  card: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h3"/>',
+  key: '<path d="M14 14a5 5 0 1 0-4-4L3 17v4h4v-3h3l4-4Z"/>',
+  book: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6m-6 4h6m-6 5h4"/>',
+  bell: '<path d="M18 9a6 6 0 1 0-12 0c0 6-3 6-3 8h18c0-2-3-2-3-8m-8 11a2 2 0 0 0 4 0"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+  store: '<path d="M4 10v10h16V10M3 10l2-6h14l2 6M3 10a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0M9 20v-5h6v5"/>',
   home: '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9 21v-7h6v7"/>',
   package: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 13h6"/>',
   sparkles: '<path d="M12 3c.8 5.2 3.8 8.2 9 9-5.2.8-8.2 3.8-9 9-.8-5.2-3.8-8.2-9-9 5.2-.8 8.2-3.8 9-9Z"/><path d="M19 2v4m-2-2h4M5 18v4m-2-2h4"/>',
@@ -36,7 +51,6 @@ const scenarioSelect = document.querySelector('#scenario-select');
 const settingsSave = document.querySelector('#settings-form button[type="submit"]');
 const details = document.querySelector('#details');
 const announcements = document.querySelector('#announcements');
-const profileControl = document.querySelector('.profile-control');
 
 const state = {
   profiles: [], profile: null, decision: null, busy: false, error: '', notice: '', refresh: false,
@@ -70,6 +84,16 @@ const rejections = {
 };
 const organizationTypes = { legal_entity: 'Юридическое лицо', individual: 'Физическое лицо', sole_proprietor: 'ИП' };
 const offers = () => state.decision?.offers ?? [];
+const accountSections = {
+  billing: ['Счета и платежи', 'card', 'Счета и данные об оплате недоступны в демо-кабинете.'],
+  keys: ['Ключи и дистрибутивы', 'key', 'В демо-профиле нет ключей и файлов для скачивания.'],
+  trials: ['Пробные лицензии', 'tag', 'В демо-профиле нет пробных лицензий.'],
+  contacts: ['Контакты', 'book', 'Свяжитесь с магазином по телефону или электронной почте.', 'https://store.softline.ru/contacts/', 'Контакты магазина'],
+  notifications: ['Уведомления', 'bell', 'Новых уведомлений нет.'],
+  subscriptions: ['Подписки', 'calendar', 'В демо-профиле нет активных подписок.'],
+  favorites: ['Избранное', 'heart', 'Избранное покупателя доступно в интернет-магазине.', 'https://store.softline.ru/', 'Открыть магазин'],
+  cart: ['Корзина', 'cart', 'Оформление покупок доступно в интернет-магазине.', 'https://store.softline.ru/catalog/', 'Открыть каталог'],
+};
 
 function usageText(calls) {
   if (!Array.isArray(calls)) return 'расход токенов неизвестен';
@@ -109,9 +133,24 @@ function sourceLink(value) {
 }
 
 function currentPage() {
-  if (location.hash === '#orders') return 'orders';
-  if (location.hash === '#recommendations') return 'recommendations';
-  return 'overview';
+  const page = location.hash.slice(1).split('?')[0];
+  return ['orders', 'recommendations', 'search'].includes(page) || Object.hasOwn(accountSections, page) ? page : 'overview';
+}
+
+function accountTiles() {
+  const count = state.profile?.purchases?.length;
+  return `<nav class="account-tiles" aria-label="Быстрый доступ">
+    <a class="account-tile" href="#orders">
+      <span class="tile-icon">${icon('grid', 22)}</span>
+      <span><strong>Продукты</strong><small>${count === undefined ? 'История покупок' : `Позиций в истории — ${count}`}</small></span>
+      ${icon('chevron', 16)}
+    </a>
+    <a class="account-tile" href="#keys">
+      <span class="tile-icon">${icon('key', 22)}</span>
+      <span><strong>Ключи и дистрибутивы</strong><small>Лицензии и файлы для скачивания</small></span>
+      ${icon('chevron', 16)}
+    </a>
+  </nav>`;
 }
 
 function button(action, label, iconName, style = '', id = '') {
@@ -125,10 +164,14 @@ function emptyState(title, text, iconName, action = '') {
 
 function offerCard(offer) {
   const type = relations[offer.relation] ?? 'Связь с покупкой';
+  const visual = offer.itemId == null ? 'catalog' : ['dependent_addon', 'compatibility', 'compatible_addon'].includes(offer.relation) ? 'compatible' : 'complement';
+  const visualIcon = { catalog: 'grid', compatible: 'lock', complement: 'package' }[visual];
   return `<article class="offer" data-offer-ref="${escape(offer.id)}">
-    <div class="offer-top">
-      <span class="product-icon ${offer.relation === 'renewal' ? 'blue' : 'rose'}">${icon('package', 23)}</span>
-      <span class="offer-kind">${escape(type)}${offer.itemId == null ? ' · Из каталога' : ''}</span>
+    <div class="offer-visual ${visual}" aria-hidden="true">
+      <span class="offer-emblem">${icon(visualIcon, 38)}</span>
+    </div>
+    <div class="offer-top"><span class="offer-kind">${escape(type)}</span>
+      ${offer.itemId == null ? '<span class="catalog-badge">Из каталога</span>' : ''}
     </div>
     <h3>${escape(offer.name)}</h3>
     ${offer.sku ? `<p class="offer-detail">Артикул ${escape(offer.sku)}</p>` : ''}
@@ -145,6 +188,7 @@ function offerCard(offer) {
 
 function recommendationPanel(fullPage) {
   const compare = offers().length > 1 ? button('compare', 'Сравнить варианты', 'compare') : '';
+  const helper = !fullPage ? button('assistant', 'Открыть помощника', 'sparkles', 'outline-accent') : '';
   const retry = button('refresh', 'Повторить', 'refresh');
   let content;
   if (state.busy) {
@@ -157,17 +201,17 @@ function recommendationPanel(fullPage) {
     content = emptyState('Пока нет подходящих предложений', 'Здесь появятся товары, которые подходят к вашим покупкам.', 'sparkles');
   }
   const update = state.refresh ? button('refresh', 'Обновить', 'refresh') : '';
-  return `<section class="panel" aria-label="Рекомендации">
+  return `<section class="panel recommendation-panel" aria-label="Рекомендации">
     ${!fullPage || compare ? `<div class="section-heading">
-      ${fullPage ? '<span></span>' : '<div><h2>Рекомендации для вас</h2><p>Подобраны с учётом ваших покупок</p></div>'}
-      ${compare}
+      ${fullPage ? '<span></span>' : '<div><h1>Вам может подойти</h1><p>Рекомендации по вашей истории покупок</p></div>'}
+      <div class="section-actions">${compare}${helper}</div>
     </div>` : ''}
     ${state.notice ? `<div class="notice" role="status">${icon('info', 17)}<span>${escape(state.notice)}</span>${update}</div>` : ''}
     ${content}
   </section>`;
 }
 
-function ordersPanel(fullPage) {
+function ordersPanel(fullPage, query = '') {
   const purchases = state.profile?.purchases;
   let rows;
   if (!purchases) {
@@ -176,18 +220,47 @@ function ordersPanel(fullPage) {
   } else if (!purchases.length) {
     rows = emptyState('Покупок пока нет', 'В этом профиле нет истории покупок.', 'package');
   } else {
-    rows = `<div class="orders">${purchases.map((purchase, index) => `
+    rows = purchases.map((purchase, index) => {
+      if (query && !matchesQuery(query, purchase.name, purchase.item_id, purchase.sku)) return '';
+      return `
       <button class="order-row" type="button" data-action="order" data-id="${index}">
         <span class="order-icon">${icon('package', 20)}</span>
         <span class="order-main"><strong>${escape(purchase.name || purchase.item_id)}</strong>
         <small>${escape([purchase.release && `Версия ${purchase.release}`, purchase.platform].filter(Boolean).join(' · '))}</small></span>
         <span data-icon="chevron">${icon('chevron', 17)}</span>
-      </button>`).join('')}</div>`;
+      </button>`;
+    }).join('');
+    rows = rows ? `<div class="orders">${rows}</div>` : emptyState('Покупки не найдены', 'Попробуйте другое название или артикул.', 'search');
   }
   return `<section class="panel" aria-label="Покупки">
     ${fullPage ? '' : '<div class="section-heading"><h2>История покупок</h2><a class="link-button" href="#orders">Все покупки</a></div>'}
     ${rows}
   </section>`;
+}
+
+function matchesQuery(query, ...values) {
+  return values.some((value) => String(value ?? '').toLocaleLowerCase('ru').includes(query));
+}
+
+function searchPage() {
+  const term = new URLSearchParams(location.hash.split('?')[1]).get('q')?.trim() ?? '';
+  const query = term.toLocaleLowerCase('ru');
+  const matches = query ? offers().filter((offer) => matchesQuery(query, offer.name, offer.sku)) : [];
+  const results = matches.length ? `<div class="offer-grid">${matches.map(offerCard).join('')}</div>`
+    : emptyState('Рекомендации не найдены', 'Попробуйте другое название или артикул.', 'search');
+  return `<div class="page-intro"><h1>Поиск по кабинету</h1><p>${escape(term)}</p></div>
+    <section class="panel" aria-label="Результаты среди рекомендаций">
+      <div class="section-heading"><h2>Рекомендации</h2></div>${results}
+    </section>${ordersPanel(false, query)}`;
+}
+
+function accountSection(page) {
+  const [title, glyph, description, url, label] = accountSections[page];
+  const message = page === 'notifications' && state.notice ? state.notice : description;
+  const link = url ? `<a class="button" href="${url}">${label}</a>` : '';
+  return `<div class="page-intro"><h1>${title}</h1></div>
+    <section class="account-section"><span class="tile-icon">${icon(glyph, 22)}</span>
+    <p>${escape(message)}</p>${link}</section>`;
 }
 
 function graphPanel() {
@@ -209,24 +282,22 @@ function renderPage() {
     if (link.dataset.nav === page) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   });
-  profileControl.innerHTML = `<span class="avatar" aria-hidden="true">${escape(state.profile?.group ?? 'ЛК')}</span>
-    <span><b>${escape(state.profile?.name ?? 'Профиль')}</b>
-    <small>${escape(organizationTypes[state.profile?.organization_type] ?? 'Демо-режим')}</small></span>${icon('down', 15)}`;
+  document.querySelector('.sidebar-account').innerHTML =
+    `<span class="avatar">${escape(state.profile?.group ?? 'ЛК')}</span>
+    <b>${escape(state.profile?.name ?? 'Личный кабинет')}</b>
+    <small>${escape(organizationTypes[state.profile?.organization_type] ?? 'Демо-режим')}</small>`;
   if (page === 'orders') {
     main.innerHTML = `<div class="page-intro"><h1>История покупок</h1>
       <p>${escape(state.profile?.name ?? 'Личный кабинет')}</p></div>${ordersPanel(true)}`;
   } else if (page === 'recommendations') {
     main.innerHTML = `<div class="page-intro"><h1>Рекомендации</h1>
       <p>Предложения с учётом ваших покупок</p></div>${recommendationPanel(true)}${graphPanel()}`;
+  } else if (page === 'search') {
+    main.innerHTML = searchPage();
+  } else if (Object.hasOwn(accountSections, page)) {
+    main.innerHTML = accountSection(page);
   } else {
-    main.innerHTML = `<div class="page-intro"><h1>Личный кабинет</h1>
-      <p>${escape(state.profile?.name ?? 'Покупки и рекомендации Softline')}</p></div>
-      <section class="hero" aria-labelledby="hero-title">
-        <div class="hero-art" aria-hidden="true"></div>
-        <div class="hero-content"><h2 id="hero-title">Помощник по подбору</h2>
-        <p>Объяснит рекомендации и поможет сравнить предложения.</p>
-        ${button('assistant', 'Открыть помощника', 'sparkles', 'primary')}</div>
-      </section>${recommendationPanel(false)}${ordersPanel(false)}`;
+    main.innerHTML = `${accountTiles()}${recommendationPanel(false)}${ordersPanel(false)}`;
   }
   watchImpressions();
 }
@@ -488,6 +559,17 @@ document.querySelector('#settings-form').addEventListener('submit', (event) => {
     }
     settings.close();
   });
+});
+
+document.querySelector('.catalog-search').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const input = document.querySelector('#search-query');
+  const term = input.value.trim();
+  if (term) {
+    const destination = `#search?${new URLSearchParams({ q: term })}`;
+    if (location.hash === destination) main.focus();
+    else location.hash = destination;
+  }
 });
 
 for (const dialog of [assistant, settings, details]) dialog.addEventListener('close', watchImpressions);
