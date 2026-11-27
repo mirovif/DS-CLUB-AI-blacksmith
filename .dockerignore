@@ -3,6 +3,7 @@
 !requirements.txt
 !data/
 !data/demo.json
+!data/demo_training_sales.json
 !data/public_relations.json
 !softline/
 !softline/**

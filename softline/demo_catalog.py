@@ -10,7 +10,9 @@ from xml.etree.ElementTree import Element, ElementTree, SubElement
 
 from softline_candidates import BUYER_PARAMS, CandidateService, Context, Rule
 from softline_candidates.catalog import MOSCOW, CatalogSnapshot, SalesItem
-from softline_candidates.ranking_adapter import build_and_rank
+from softline_candidates.ranking_adapter import basket_neighbors, build_and_rank, fit_retrieval_sources, storefront_card
+
+from .purchases import PurchaseIndex
 
 
 CLIENT_TYPES = {"legal_entity": "ЮЛ", "individual": "ФЛ", "entrepreneur": "ИП"}
@@ -18,7 +20,10 @@ VENDOR = "Гранит"
 
 
 class DemoCatalog:
-    def __init__(self, fixture):
+    def __init__(self, fixture, *, training):
+        sales, cutoff = training["sales"], training["cutoff"]
+        self.purchase_index = PurchaseIndex.from_sales(sales, cutoff)
+        self.transitions, self.titles = fit_retrieval_sources(sales, cutoff)
         offers = {offer["offer_id"]: offer for offer in fixture["offers"]}
         items = {
             purchase["item_id"]: SalesItem(purchase["item_id"], "", purchase["name"], "")
@@ -65,18 +70,30 @@ class DemoCatalog:
             ))
         self.candidates = CandidateService(rules)
 
-    def select(self, profile, overrides):
+    @staticmethod
+    def context(profile):
         purchases = {item["item_id"]: item for item in profile["purchases"]}
-        context = Context(tuple(purchases), profile["group"], CLIENT_TYPES.get(profile["organization_type"]),
-                          anchor_attributes=purchases)
-        snapshot = self.snapshot
-        if overrides:
-            snapshot = copy(snapshot)
-            snapshot.offers = snapshot.offers | {
-                offer_id: replace(snapshot.offers[offer_id], amount=Decimal(str(offer["amount"])))
-                for offer_id, offer in overrides.items()
-            }
-        result = build_and_rank(self.candidates, context, (), snapshot, "demo", as_of=self.as_of)
+        return Context(tuple(purchases), profile["group"], CLIENT_TYPES.get(profile["organization_type"]),
+                       anchor_attributes=purchases)
+
+    def snapshot_for(self, overrides):
+        if not overrides:
+            return self.snapshot
+        snapshot = copy(self.snapshot)
+        snapshot.offers = snapshot.offers | {
+            offer_id: replace(snapshot.offers[offer_id], amount=Decimal(str(offer["amount"])))
+            for offer_id, offer in overrides.items()
+        }
+        return snapshot
+
+    def select(self, profile, overrides):
+        context = self.context(profile)
+        history = context.history
+        neighbors = [*basket_neighbors(self.purchase_index, history), *self.transitions.neighbors(history),
+                     *self.titles.neighbors(history)]
+        snapshot = self.snapshot_for(overrides)
+        result = build_and_rank(self.candidates, context, neighbors, snapshot, "demo", as_of=self.as_of,
+                                purchase_index=self.purchase_index, limit_retrieval=True, text_weight=0.0)
         cards = []
         for card in result["cards"]:
             offer_id = card["offer_id"]
@@ -85,13 +102,37 @@ class DemoCatalog:
                               checked_at=current["checked_at"] if current else card["checked_at"]))
         return {
             "cards": cards,
-            "graph": build_graph(result, purchases, snapshot.sales),
+            "graph": build_graph(result, context.anchor_attributes, snapshot.sales),
             "rejected": [
                 {"offer_id": row["offer_id"], "item_id": row["item_id"], "name": candidate_name(row, snapshot.sales),
                  "reason_code": row["reason_code"]}
                 for row in result["excluded"]
             ],
         }
+
+    def read_offer(self, profile, overrides, card, *, evidence=False):
+        offer_id = card["offer_id"]
+        lookup = self.candidates.get_offer_evidence if evidence else self.candidates.check_offer
+        live = lookup(
+            offer_id, self.context(profile), self.snapshot_for(overrides), as_of=self.as_of,
+            previous_price=(card["amount_decimal"], card["feed_currency"]),
+        )
+        result = {"offer_id": offer_id, "offer_status": live["status"]}
+        if live["status"] == "excluded":
+            return result | {"status": "changed", "reason_code": live["reason_code"]}
+        current = storefront_card(live)
+        if offer_id in overrides:
+            current["checked_at"] = overrides[offer_id]["checked_at"]
+        price = {key: current[key] for key in ("amount", "amount_decimal", "currency", "checked_at")}
+        if live["status"] == "price_changed":
+            return result | price | {"status": "changed"}
+        if current["version"] != card["version"]:
+            return result | {"status": "changed"}
+        if evidence:
+            return result | {"status": "ok", "id": f"{offer_id}:{current['version']}",
+                             "verified_evidence_id": current["evidence"][0]["evidence_id"],
+                             **{key: current[key] for key in ("fact", "source_url", "checked_at")}}
+        return result | price | {"status": "ok", "label": current["name"]}
 
 
 def candidate_name(row, items):

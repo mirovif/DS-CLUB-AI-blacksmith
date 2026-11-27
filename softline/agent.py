@@ -33,11 +33,12 @@ INSTRUCTIONS = (
 
 
 class OfferTools:
-    def __init__(self, facts, intent, check):
+    def __init__(self, facts, intent, check, lookup=None):
         self.by_key = {('selected' if index == 0 else f'alternative_{index}'): fact
                        for index, fact in enumerate(facts)}
         self.intent = intent
         self.check = check
+        self.lookup = lookup
         self.checked = set()
         self.exposed = set()
         self.listed_alternatives = False
@@ -60,15 +61,24 @@ class OfferTools:
             return {'status': 'forbidden'}
         if name == 'get_offer_evidence' and key not in self.checked:
             return {'status': 'check_required'}
-        status = self.check(list(self.by_key).index(key))
-        if status != 'ok':
-            return {'status': status}
-        fact = self.by_key[key]
+        index = list(self.by_key).index(key)
+        if self.lookup is None:
+            status = self.check(index)
+            if status != 'ok':
+                return {'status': status}
+            fact = self.by_key[key]
+            fields = ('label', 'amount', 'currency', 'checked_at') if name == 'check_offer' else (
+                'id', 'fact', 'source_url', 'checked_at')
+            result = {'status': 'ok', **{field: fact[field] for field in fields}}
+        else:
+            result = self.lookup(name, index)
+            if result['status'] != 'ok':
+                return result
         if name == 'check_offer':
             self.checked.add(key)
-            return {'status': 'ok', **{name: fact[name] for name in ('label', 'amount', 'currency', 'checked_at')}}
-        self.exposed.add(fact['id'])
-        return {'status': 'ok', **{name: fact[name] for name in ('id', 'fact', 'source_url', 'checked_at')}}
+        else:
+            self.exposed.add(result['id'])
+        return result
 
     def alternatives(self):
         for index in range(len(self.by_key)):
@@ -95,8 +105,8 @@ class ToolAgent:
         self.model = transport.model
         self.max_turns = max_turns
 
-    def __call__(self, facts, intent, *, check):
-        state = OfferTools(facts, intent, check)
+    def __call__(self, facts, intent, *, check, lookup=None):
+        state = OfferTools(facts, intent, check, lookup)
         offered = TOOLS if intent == 'compare' else TOOLS[:2]
         messages = [{'role': 'system', 'content': INSTRUCTIONS},
                     {'role': 'user', 'content': json.dumps({'intent': intent, 'offer_key': 'selected'})}]
@@ -131,11 +141,17 @@ class ToolAgent:
                     arguments = None
                 result = state.call(name, arguments)
                 allowed_names = ('check_offer', 'get_offer_evidence', 'get_alternatives')
-                trace.append({'name': name if name in allowed_names else 'unknown_tool', 'status': result['status']})
+                entry = {'name': name if name in allowed_names else 'unknown_tool', 'status': result['status']}
+                if 'offer_id' in result:
+                    entry.update({key: result[key] for key in ('offer_id', 'offer_status', 'amount_decimal',
+                                 'currency', 'verified_evidence_id', 'source_url', 'reason_code') if key in result})
+                trace.append(entry)
                 if result['status'] in ('changed', 'unavailable', 'scope_changed'):
                     return ModelResult(None, usage, result['status'], trace)
+                tool_result = {key: value for key, value in result.items()
+                               if key not in ('offer_id', 'verified_evidence_id')}
                 messages.append({'role': 'tool', 'tool_call_id': call['id'],
-                                 'content': json.dumps(result, ensure_ascii=False)})
+                                 'content': json.dumps(tool_result, ensure_ascii=False)})
         return ModelResult(None, usage, 'turn_limit', trace)
 
     @staticmethod

@@ -86,31 +86,36 @@ def merge_with_text(history: tuple[str, ...], text: list[str], *,
 
 
 def assemble_retrieval_pool(candidates: list[dict], popularity, *,
-                            historical_slots: int = HISTORICAL_SLOTS, limit: int | None = LIMIT) -> list[dict]:
-    """Assemble an admitted historical pool with the default 3:1 / K=20 policy."""
-    by_item = {candidate["item_id"]: candidate for candidate in candidates}
-    historical = hybrid_item_order(candidates, popularity)
+                            historical_slots: int = HISTORICAL_SLOTS, limit: int | None = LIMIT,
+                            identity: str = "item_id") -> list[dict]:
+    """Assemble the admitted pool, using the offer ID for storefront candidates."""
+    by_id = {candidate[identity]: candidate for candidate in candidates}
+    if identity == "offer_id":
+        popularity = {key: popularity.get(row["item_id"], 0) for key, row in by_id.items()}
+    historical = hybrid_item_order(candidates, popularity, identity=identity)
     text_scores = {
         item: max(signal["score"] for signal in row["text_signals"])
-        for item, row in by_item.items() if row["text_signals"]
+        for item, row in by_id.items() if row["text_signals"]
     }
     text = sorted(text_scores, key=lambda item: (-text_scores[item], item))
     ordered = merge_with_text(historical, text, historical_slots=historical_slots, limit=limit)
     selected = set(ordered)
     # Keep eligible non-retrieval rules when using the adapter outside this measurement.
-    ordered += [item for item in by_item if item not in selected and item not in historical and item not in text_scores]
-    return [by_item[item] for item in ordered[:limit]]
+    ordered += [item for item in by_id if item not in selected and item not in historical and item not in text_scores]
+    return [by_id[item] for item in ordered[:limit]]
 
 
-def _storefront_card(candidate: dict) -> dict:
+def storefront_card(candidate: dict) -> dict:
     """Expose approved facts in the shape consumed by softline.explanations.explain."""
     currency = candidate["currency"]
     amount = candidate["amount"]
-    primary = candidate["evidence"][0]
-    version_data = (candidate["snapshot_id"], amount, currency, candidate["evidence"])
+    evidence = sorted(candidate["evidence"], key=lambda fact: (-fact.get("priority", 0), fact["evidence_id"]))
+    primary = evidence[0]
+    version_data = (candidate["snapshot_id"], amount, currency, evidence)
     version = sha256(json.dumps(version_data, sort_keys=True).encode()).hexdigest()
     return candidate | {
         "version": version,
+        "evidence": evidence,
         "fact": primary["fact"],
         "source_url": primary["source_url"],
         "relation_type": primary["relation_type"],
@@ -132,14 +137,10 @@ def rank_admitted(context: Context, pool: list[dict], mode: str, purchase_index=
         return [by_item[item] for item in rank_with_text(features, text_weight)[:TOP_K]]
     rank_context = {"purchases": [{"item_id": item} for item in context.history]}
     if mode == "demo":
-        prioritized = []
-        for row in pool:
-            evidence = sorted(row["evidence"], key=lambda fact: -fact.get("priority", 0))
-            prioritized.append(row | {"evidence": evidence, "priority": evidence[0].get("priority", 0)})
-        pool = prioritized
+        pool = [row | {"priority": max(fact.get("priority", 0) for fact in row["evidence"])} for row in pool]
     ranked = rank_candidates(rank_context, pool, purchase_index,
                              **(HISTORY_PARAMETERS if mode == "backtest" else {}))
-    return [_storefront_card(row) for row in ranked] if mode == "demo" else ranked
+    return [storefront_card(row) for row in ranked] if mode == "demo" else ranked
 
 
 def build_and_rank(service: CandidateService, context: Context, neighbors: Iterable[Neighbor],
@@ -149,8 +150,8 @@ def build_and_rank(service: CandidateService, context: Context, neighbors: Itera
     result = service.build_candidates(context, neighbors, snapshot, mode, as_of=as_of)
     pool = result["candidates"]
     if limit_retrieval:
-        if mode != "backtest":
-            raise ValueError("The retrieval limit is defined for the historical experiment only")
-        pool = assemble_retrieval_pool(pool, purchase_index.popularity if purchase_index is not None else {})
+        popularity = purchase_index.popularity if purchase_index is not None else {}
+        identity = "offer_id" if mode == "demo" else "item_id"
+        pool = assemble_retrieval_pool(pool, popularity, identity=identity)
     cards = rank_admitted(context, pool, mode, purchase_index, text_weight=text_weight)
     return result | {"ranker_pool": pool, "cards": cards}

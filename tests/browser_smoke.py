@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import sys
 from threading import Thread
+from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -56,7 +57,7 @@ def smoke(browser, base_url):
     close_assistant.click()
 
     main.get_by_role("button", name="Сравнить варианты").click()
-    expect(assistant.get_by_text(re.compile("Шлюз обмена данными"))).to_be_visible(timeout=15000)
+    expect(assistant.locator(".bubble > p").filter(has_text="Шлюз обмена данными")).to_be_visible(timeout=15000)
     close_assistant.click()
 
     set_scenario(page, "b2b", "price_change")
@@ -91,6 +92,72 @@ def smoke(browser, base_url):
     page.close()
 
 
+def catalog_offer_smoke(browser, base_url, *, agent_tools=False):
+    page = browser.new_page(base_url=base_url, viewport={"width": 1440, "height": 1000})
+    page.set_default_timeout(5000)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+
+    def endpoint(path):
+        return lambda response: urlsplit(response.url).path == path
+
+    try:
+        with page.expect_response(endpoint("/api/recommendations")) as shown:
+            page.goto(base_url)
+        recommendation = shown.value.json()
+        catalog = next(row for row in recommendation["cards"] if row["offer_id"] == "offer-b2b-audit")
+        hybrid = next(row for row in recommendation["cards"] if row["offer_id"] == "offer-b2b-backup")
+        assert catalog["item_id"] is None
+        assert {"co_purchase", "sequential_purchase", "tfidf_title"} <= set(hybrid["sources"])
+
+        main = page.get_by_role("main")
+        assistant = page.get_by_role("dialog", name="Помощник Softline")
+        card = main.locator(f'[data-offer-ref="{catalog["offer_ref"]}"]')
+        expect(card.get_by_text("Из каталога", exact=False)).to_be_visible()
+        with page.expect_response(endpoint("/explanations")) as answer:
+            card.get_by_role("button", name="Почему?").click()
+        assert answer.value.request.post_data_json == {"intent": "why", "offer_ref": catalog["offer_ref"]}
+        explanation = answer.value.json()
+        assert explanation["status"] == "ok"
+        assert explanation["evidence_ids"] == [f"{catalog['offer_id']}:{catalog['version']}"]
+        expect(assistant.locator(".bubble > p").filter(has_text=catalog["fact"])).to_be_visible()
+        if agent_tools:
+            assert not explanation["fallback"]
+            assert [(row["name"], row["offer_id"]) for row in explanation["tool_trace"]] == [
+                ("check_offer", catalog["offer_id"]), ("get_offer_evidence", catalog["offer_id"]),
+            ]
+        assistant.get_by_role("button", name="Закрыть помощника").click()
+
+        snapshot = page.request.post("/api/demo/snapshot",
+                                     data={"action": "price_change", "offer_ref": catalog["offer_ref"]})
+        assert snapshot.ok
+        with page.expect_response(endpoint("/explanations")) as stale:
+            card.get_by_role("button", name="Почему?").click()
+        stale_answer = stale.value.json()
+        assert stale_answer["status"] == "changed"
+        assert stale_answer["remove_offer_refs"] == [catalog["offer_ref"]]
+        if agent_tools:
+            tool, = stale_answer["tool_trace"]
+            assert tool["offer_status"] == "price_changed" and float(tool["amount_decimal"]) == 3350
+        expect(assistant.get_by_text("Условия предложения изменились. Обновите подбор.")).to_be_visible()
+        expect(card).to_have_count(0)
+        expect(main.locator(".offer")).to_have_count(2)
+
+        with page.expect_response(endpoint("/api/recommendations")) as refreshed:
+            assistant.get_by_role("button", name="Обновить рекомендации").click()
+        new_catalog = next(row for row in refreshed.value.json()["cards"] if row["offer_id"] == catalog["offer_id"])
+        assert new_catalog["item_id"] is None and new_catalog["amount"] == 3350
+        assert new_catalog["offer_ref"] != catalog["offer_ref"]
+        assistant.get_by_role("button", name="Закрыть помощника").click()
+        new_card = main.locator(f'[data-offer-ref="{new_catalog["offer_ref"]}"]')
+        expect(new_card.locator(".price")).to_contain_text(re.compile(r"3\s*350"))
+        expect(main.locator(".offer")).to_have_count(3)
+        assert not errors, errors
+        return explanation, stale_answer
+    finally:
+        page.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", help="Use an existing server with the standard synthetic fixture")
@@ -100,12 +167,15 @@ def main():
         try:
             if options.base_url:
                 smoke(browser, options.base_url)
+                catalog_offer_smoke(browser, options.base_url)
             else:
                 with create_server(service(False), port=0) as server:
                     worker = Thread(target=server.serve_forever, daemon=True)
                     worker.start()
                     try:
-                        smoke(browser, f"http://127.0.0.1:{server.server_port}/")
+                        base_url = f"http://127.0.0.1:{server.server_port}/"
+                        smoke(browser, base_url)
+                        catalog_offer_smoke(browser, base_url)
                     finally:
                         server.shutdown()
                         worker.join()

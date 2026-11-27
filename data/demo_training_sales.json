@@ -1,0 +1,11 @@
+{
+  "cutoff": "2026-10-05",
+  "sales": [
+    {"client_id": "training-1", "order_id": "training-1-a", "order_week": "2026-08-03", "item_id": "item-b2b-core", "item_name": "Гранит: Учёт ресурсов"},
+    {"client_id": "training-1", "order_id": "training-1-b", "order_week": "2026-08-10", "item_id": "item-b2b-backup", "item_name": "Гранит: Модуль резервного копирования"},
+    {"client_id": "training-2", "order_id": "training-2-a", "order_week": "2026-08-03", "item_id": "item-b2b-core", "item_name": "Гранит: Учёт ресурсов"},
+    {"client_id": "training-2", "order_id": "training-2-b", "order_week": "2026-08-10", "item_id": "item-b2b-backup", "item_name": "Гранит: Модуль резервного копирования"},
+    {"client_id": "training-3", "order_id": "training-3-a", "order_week": "2026-08-03", "item_id": "item-b2b-core", "item_name": "Гранит: Учёт ресурсов"},
+    {"client_id": "training-3", "order_id": "training-3-a", "order_week": "2026-08-03", "item_id": "item-b2b-backup", "item_name": "Гранит: Модуль резервного копирования"}
+  ]
+}

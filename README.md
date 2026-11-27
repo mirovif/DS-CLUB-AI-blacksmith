@@ -36,6 +36,6 @@ docker compose exec db psql -U softline -d softline -c "SELECT at, event, decisi
 
 ## Связь с фронтендом
 
-`GET /api/recommendations` возвращает историю покупок, решение и готовые карточки. Серверный маршрут вызывает `DemoCatalog.select()`, который запускает `build_and_rank()` в режиме `demo`. Снимок каталога и профили учебные. Полную проверку исторического ранжирования выполняют отдельно по протоколу v5.
+`GET /api/recommendations` возвращает историю покупок, решение и готовые карточки. Серверный маршрут вызывает `DemoCatalog.select()`, который запускает `build_and_rank()` в режиме `demo`. Снимок каталога и профили учебные. Индексы co-purchase, переходов и TF-IDF строятся один раз из `data/demo_training_sales.json`. История сессии при запуске с `DATABASE_URL` читается из PostgreSQL. Полную проверку исторического ранжирования выполняют отдельно по протоколу v5.
 
 Карточка содержит `offer_id`, `name`, `available`, числовой `amount` в единицах валюты, `currency`, `fact`, `source_url`, `checked_at` и `version`. У каталожных офферов `item_id` может отсутствовать. Сервер добавляет `offer_ref` к текущему решению. Этот идентификатор используется в `POST /explanations` для действий `why` и `compare`, а вместе с `decision_id` — в `POST /api/impressions` для регистрации показов. При `changed` или `unavailable` кабинет снимает карточки, указанные в ответе.

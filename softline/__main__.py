@@ -57,10 +57,16 @@ def model_settings():
     return ToolAgent(ChatCompletions(base_url, model_id, key, timeout)), tariff
 
 
+def load_demo_catalog(fixture):
+    from .demo_catalog import DemoCatalog
+
+    training = json.loads((DATA / 'demo_training_sales.json').read_text(encoding='utf-8'))
+    return DemoCatalog(fixture, training=training)
+
+
 def service(live, journal=None):
     from .app import DemoService
     from .database import PostgresStore
-    from .demo_catalog import DemoCatalog
 
     fixture = json.loads((DATA / 'demo.json').read_text(encoding='utf-8'))
     model, tariff = model_settings() if live else (None, None)
@@ -72,7 +78,7 @@ def service(live, journal=None):
     if journal:
         journal.parent.mkdir(parents=True, exist_ok=True)
     return DemoService(fixture, model=model, tariff=tariff, journal=journal,
-                       store=store, catalog=DemoCatalog(fixture))
+                       store=store, catalog=load_demo_catalog(fixture))
 
 
 def emit(value, output):
@@ -105,10 +111,9 @@ def probe(args):
 
 def agent_eval(args):
     from .agent_eval import evaluate_agent
-    from .demo_catalog import DemoCatalog
 
     fixture = json.loads((DATA / 'demo.json').read_text(encoding='utf-8'))
-    report = evaluate_agent(fixture, catalog=DemoCatalog(fixture))
+    report = evaluate_agent(fixture, catalog=load_demo_catalog(fixture))
     emit(report, args.output)
     return 0 if report['summary']['passed'] == report['summary']['total'] else 1
 

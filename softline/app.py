@@ -135,7 +135,7 @@ class DemoService:
             self.record_events('impression', decision.id, [{'offer_id': card['offer_id']} for card in cards])
             decision.impressions.update(card['offer_ref'] for card in cards)
 
-    def change_snapshot(self, session_id, action):
+    def change_snapshot(self, session_id, action, *, offer_ref=None):
         with self.lock:
             session = self.sessions[session_id]
             if action == 'reset':
@@ -143,8 +143,15 @@ class DemoService:
                 session.source_down = False
             elif action == 'source_down':
                 session.source_down = True
-            elif action == 'price_change' and session.decision and session.decision.cards:
-                offer_id = session.decision.cards[0]['offer_id']
+            elif action == 'price_change':
+                cards = session.decision.cards if session.decision else []
+                if offer_ref is None and not cards:
+                    return
+                selected = cards[0] if offer_ref is None else next(
+                    (card for card in cards if card['offer_ref'] == offer_ref), None)
+                if selected is None:
+                    raise ValueError('Предложение не входит в текущую выдачу.')
+                offer_id = selected['offer_id']
                 offer = session.overrides.get(offer_id, self.offers[offer_id])
                 session.overrides[offer_id] = dict(offer, amount=offer['amount'] + 150,
                                                   version=token_urlsafe(10), checked_at=timestamp())
@@ -172,11 +179,14 @@ class DemoService:
             cards = [primary]
             if intent == 'compare':
                 cards.extend(item for item in displayed if item['offer_ref'] != offer_ref)
-            stale = self.current_cards(session, cards)
-            if stale:
-                status = 'unavailable' if session.source_down else 'changed'
-                return self.finish_explanation(self.decline(status, stale), started,
-                                               decision.id, primary['offer_id'], intent)
+            model = self.model
+            use_candidate_tools = intent == 'why' and isinstance(model, ToolAgent) and self.catalog is not None
+            if not use_candidate_tools or session.source_down:
+                stale = self.current_cards(session, cards)
+                if stale:
+                    status = 'unavailable' if session.source_down else 'changed'
+                    return self.finish_explanation(self.decline(status, stale), started,
+                                                   decision.id, primary['offer_id'], intent)
 
         def check_offer(index):
             with self.lock:
@@ -186,16 +196,33 @@ class DemoService:
                     return 'unavailable'
                 return 'changed' if self.current_cards(session, [cards[index]]) else 'ok'
 
-        model = self.model
+        def lookup(name, index):
+            with self.lock:
+                if self.sessions.get(session_id) is not session or session.decision is not decision:
+                    return {'status': 'scope_changed'}
+                if session.source_down:
+                    return {'status': 'unavailable'}
+                try:
+                    profile = self.profile(session.profile_id)
+                except KeyError:
+                    return {'status': 'changed'}
+                return self.catalog.read_offer(profile, session.overrides, cards[index],
+                                               evidence=name == 'get_offer_evidence')
+
         if isinstance(model, ToolAgent):
-            model = partial(model, check=check_offer)
+            model = partial(model, check=check_offer, lookup=lookup if use_candidate_tools else None)
         response = explain(cards, intent, model=model, tariff=self.tariff)
         with self.lock:
             if self.sessions.get(session_id) is not session or session.decision is not decision:
                 response = {**response, **self.decline('forbidden', [])}
-            elif stale := self.current_cards(session, cards):
-                status = 'unavailable' if session.source_down else 'changed'
-                response = {**response, **self.decline(status, stale)}
+                if use_candidate_tools:
+                    response['tool_trace'] = []
+            else:
+                stale = self.current_cards(session, cards)
+                model_status = response['model_status']
+                if stale or (use_candidate_tools and model_status in ('changed', 'unavailable')):
+                    status = 'unavailable' if session.source_down or model_status == 'unavailable' else 'changed'
+                    response = {**response, **self.decline(status, stale or [primary['offer_ref']])}
             return self.finish_explanation(response, started, decision.id, primary['offer_id'], intent)
 
     @staticmethod
@@ -312,7 +339,10 @@ def create_server(service, port=8765, *, host='127.0.0.1'):
                 action = body['action']
                 if action not in ('price_change', 'source_down', 'reset'):
                     raise ValueError('Неизвестное действие демо.')
-                service.change_snapshot(session, action)
+                offer_ref = body.get('offer_ref')
+                if offer_ref is not None and (action != 'price_change' or not isinstance(offer_ref, str)):
+                    raise ValueError('Некорректная ссылка на карточку.')
+                service.change_snapshot(session, action, offer_ref=offer_ref)
                 return self.reply({'status': 'ok'})
             if path == '/explanations':
                 if not isinstance(body.get('offer_ref'), str) or body.get('intent') not in ('why', 'compare'):

@@ -115,8 +115,8 @@ def check_response(scenario, result, cards):
     if scenario.intent == 'compare':
         statements = [line for _, line in sorted(zip((card['amount'] for card in cards), statements))]
     if not scenario.fallback:
-        checked = sum(row == {'name': 'check_offer', 'status': 'ok'} for row in result['tool_trace'])
-        retrieved = sum(row == {'name': 'get_offer_evidence', 'status': 'ok'} for row in result['tool_trace'])
+        checked = sum(row['name'] == 'check_offer' and row['status'] == 'ok' for row in result['tool_trace'])
+        retrieved = sum(row['name'] == 'get_offer_evidence' and row['status'] == 'ok' for row in result['tool_trace'])
         if checked != len(cards) or retrieved != len(cards):
             return False
     return result['text'].splitlines() == statements

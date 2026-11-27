@@ -85,21 +85,23 @@ def fit_sequential(weeks_by_client: ClientWeeks, cutoff: date) -> SequentialInde
     return SequentialIndex(supported_counts(counts[WINDOW_WEEKS], MIN_CLIENTS), mature)
 
 
-def purchase_item_order(candidates: Iterable[dict], popularity: Mapping[str, int], source: str) -> tuple[str, ...]:
+def purchase_item_order(candidates: Iterable[dict], popularity: Mapping[str, int], source: str, *,
+                        identity: str = "item_id") -> tuple[str, ...]:
     scores: Counter[str] = Counter()
     for candidate in candidates:
-        item_id = candidate["item_id"]
-        if item_id is None:
+        key = candidate[identity]
+        if key is None:
             continue
         for signal in candidate["historical_signals"]:
             if signal["source"] == source:
-                scores[item_id] += signal["score"]
+                scores[key] += signal["score"]
     return tuple(sorted(scores, key=lambda item: (-scores[item], -popularity.get(item, 0), item)))
 
 
-def hybrid_item_order(candidates: list[dict], popularity: Mapping[str, int]) -> tuple[str, ...]:
-    return interleave(purchase_item_order(candidates, popularity, CO_PURCHASE),
-                      purchase_item_order(candidates, popularity, SEQUENTIAL_PURCHASE))
+def hybrid_item_order(candidates: list[dict], popularity: Mapping[str, int], *,
+                      identity: str = "item_id") -> tuple[str, ...]:
+    return interleave(purchase_item_order(candidates, popularity, CO_PURCHASE, identity=identity),
+                      purchase_item_order(candidates, popularity, SEQUENTIAL_PURCHASE, identity=identity))
 
 
 def select_top20(candidates: list[dict], popularity: Mapping[str, int]) -> list[dict]:
