@@ -2,20 +2,65 @@
 
 Локальное демо хакатона. Личный кабинет читает учебную историю покупок, показывает до трёх подходящих товаров и объясняет выбор. Подбор использует общий модуль кандидатов и ранжирования.
 
-## Запуск
+## Docker Compose с PostgreSQL
+
+На машине с Docker Engine и Compose из корня репозитория:
 
 ```sh
 docker compose up --build --wait
+docker compose exec -T db pg_isready -U softline -d softline
+curl --fail http://127.0.0.1:8765/healthz
 ```
 
-Откройте [личный кабинет](http://127.0.0.1:8765/). При первом запуске база сама загрузит три учебных профиля. Для объяснений используется проверенный шаблон, ключ модели не нужен. `docker compose down` останавливает стенд и сохраняет журнал.
+[ЛК в шаблонном режиме](http://127.0.0.1:8765/) доступен без ключа.
+На чистой машине Docker скачает `postgres:16`, базовый образ `python:3.13-slim`
+и Python-зависимости при сборке приложения. PostgreSQL загрузит три учебных
+профиля, а индексы подбора построятся из синтетических продаж в репозитории.
+Для запуска на другом порту задайте `SOFTLINE_PORT` перед `docker compose up`.
 
-Для быстрого запуска на синтетике без PostgreSQL используйте `python3 -B -m softline serve` из корня репозитория (Python 3.13+). В этом режиме журнал пишется в `var/demo-events.jsonl`. Остановите другой локальный сервер на порту 8765 или задайте свободный порт через `--port`.
+## Живое «Почему?» через Docker Compose и Ollama
 
-## Живое «Почему?» через локальный Ollama
+Запустите отдельный Compose-проект, чтобы сохранить шаблонный ЛК на 8765.
+На Mac с Docker Desktop выделите виртуальной машине достаточно памяти для
+Ollama и модели. При медленном CPU используйте нативный Python-запуск ниже.
 
-Запустите Ollama, если он ещё не работает, и скачайте модель через
-`ollama pull qwen3:4b`. Из корня репозитория запустите ЛК на отдельном порту:
+```sh
+export SOFTLINE_PORT=8768
+docker compose -p softline-ollama -f compose.yaml -f compose.ollama.yaml up --build --wait
+docker compose -p softline-ollama -f compose.yaml -f compose.ollama.yaml exec -T ollama ollama pull qwen3:4b
+docker compose -p softline-ollama -f compose.yaml -f compose.ollama.yaml exec -T ollama ollama list
+```
+
+Дополнительно Docker скачает образ `ollama/ollama:0.40.18`, а `ollama pull`
+загрузит около 2,5 ГБ весов `qwen3:4b` в постоянный том `ollama_models`.
+Здоровье контейнеров не означает, что загрузка модели завершилась. Дождитесь
+появления `qwen3:4b` в `ollama list`. Веса и ключи не входят в образ приложения.
+Ollama доступна только по loopback в общей сетевой области с приложением.
+
+Откройте [живой ЛК](http://127.0.0.1:8768/) и нажмите «Почему?» у карточки
+«Гранит: Журнал аудита» с пометкой «Из каталога». Когда ответ появится, проверьте
+журнал PostgreSQL:
+
+```sh
+docker compose -p softline-ollama -f compose.yaml -f compose.ollama.yaml exec -T db \
+  psql -U softline -d softline -c "SELECT details FROM demo_events WHERE event = 'explanation' AND details->>'offer_id' = 'offer-b2b-audit' ORDER BY id DESC LIMIT 1"
+```
+
+Успешная запись содержит `model_status=ok`, `fallback=false` и успешные
+`check_offer` и `get_offer_evidence` для `offer-b2b-audit`. Флаг `--ollama`
+использует структурированный JSON для «Почему?» с `qwen3:4b`. Сравнение
+остаётся на штатном транспорте Ollama.
+
+Остановить живой стенд можно через
+`docker compose -p softline-ollama -f compose.yaml -f compose.ollama.yaml down`.
+Тома с базой, включая журнал, и с моделью сохраняются. Шаблонный стенд останавливается
+командой `docker compose down`.
+
+## Запасной запуск без Docker
+
+Для шаблона используйте `python3 -B -m softline serve --port 8769`.
+Для живого режима запустите локальный `ollama serve`, если он ещё не работает,
+и один раз выполните `ollama pull qwen3:4b`. Из корня репозитория:
 
 ```sh
 env -u DATABASE_URL \
@@ -24,16 +69,10 @@ env -u DATABASE_URL \
   --journal /tmp/softline-ollama-8768.jsonl
 ```
 
-Откройте [ЛК](http://127.0.0.1:8768/) и нажмите «Почему?» на карточке
-«Гранит: Журнал аудита». Ключ не нужен. Флаг `--ollama` включает
-структурированный JSON для «Почему?» с `qwen3:4b` и локальным HTTP-адресом.
-Агент по-прежнему проверяет оффер, читает подтверждённые факты и валидирует
-финальный ответ. Сравнение продолжает использовать штатный транспорт
-Ollama. Для шаблонного режима запускайте `serve` без обоих флагов.
-
-Успешный запрос в журнале имеет `model_status=ok`, `fallback=false` и
-`check_offer`, затем `get_offer_evidence` со статусом `ok` для
-`offer-b2b-audit`.
+[ЛК](http://127.0.0.1:8768/) использует встроенную синтетику. Чтобы подключить
+локальный PostgreSQL, установите зависимости из `requirements.txt` и
+передайте `DATABASE_URL` вместо `env -u DATABASE_URL`. При работе с БД события
+пишутся в `demo_events`.
 
 ## Что показать на защите
 

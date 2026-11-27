@@ -1,0 +1,24 @@
+services:
+  app:
+    command: ["python", "-m", "softline", "serve", "--host", "0.0.0.0", "--live", "--ollama"]
+    environment:
+      SOFTLINE_LLM_BASE_URL: http://127.0.0.1:11434/v1
+      SOFTLINE_LLM_MODEL: qwen3:4b
+      SOFTLINE_LLM_TIMEOUT: "60"
+
+  ollama:
+    image: ollama/ollama:0.40.18
+    # The app's Ollama mode requires a loopback endpoint.
+    network_mode: "service:app"
+    environment:
+      OLLAMA_HOST: 127.0.0.1:11434
+    volumes:
+      - ollama_models:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 2s
+      timeout: 4s
+      retries: 30
+
+volumes:
+  ollama_models:
