@@ -56,6 +56,29 @@ docker compose -p softline-ollama -f compose.yaml -f compose.ollama.yaml exec -T
 использует структурированный JSON для «Почему?» с `qwen3:4b`. Сравнение
 остаётся на штатном транспорте Ollama.
 
+### Проверка первого и повторных запросов
+
+Перед первым кликом «Почему?» в новом Compose-проекте проверьте, что модель
+скачана по `ollama list` и ещё отсутствует в `ollama ps`. Перед каждым повтором
+убедитесь, что `qwen3:4b` осталась в памяти:
+
+```sh
+docker compose -p softline-ollama -f compose.yaml -f compose.ollama.yaml exec -T ollama ollama ps
+```
+
+В контрольном прогоне коммита `806b190` на CPU в Docker Desktop Playwright
+нажал «Почему?» у карточки «Гранит: Журнал аудита» (`item_id=null`). Веса уже
+были в томе. Время взято из `latency_ms` в журнале PostgreSQL.
+
+| Запрос | Время | `model_status` | `fallback` | `check_offer` | `get_offer_evidence` |
+| --- | ---: | --- | --- | --- | --- |
+| Первый после старта | 99,6 с | `ok` | `false` | `ok` | `ok` |
+| Первый повтор | 74,6 с | `ok` | `false` | `ok` | `ok` |
+| Второй повтор | 83,5 с | `ok` | `false` | `ok` | `ok` |
+
+Во всех трёх запросах оба инструмента проверили один оффер `offer-b2b-audit`.
+Время ответа зависит от ресурсов Docker Desktop и состояния модели.
+
 Остановить живой стенд можно через
 `docker compose -p softline-ollama -f compose.yaml -f compose.ollama.yaml down`.
 Тома с базой, включая журнал, и с моделью сохраняются. Шаблонный стенд останавливается
