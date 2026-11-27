@@ -1,6 +1,8 @@
 """Connect the candidate service to the team ranker without changing either entry point."""
 
+from collections import defaultdict, deque
 from collections.abc import Iterable
+from datetime import datetime
 from functools import lru_cache
 from math import isfinite
 
@@ -8,10 +10,12 @@ from softline.ranking import TOP_K, purchase_neighbors, rank_candidates
 
 from . import CandidateService, Context, Neighbor, TEXT_SOURCE
 from .catalog import CatalogSnapshot
-from .sequential import CO_PURCHASE, LIMIT, hybrid_item_order
-from .text_candidate_experiment import HISTORICAL_SLOTS, merge_with_text
+from .sequential import CO_PURCHASE, LIMIT, SequentialIndex, fit_sequential, hybrid_item_order
 from .text_reranking import HISTORY_PARAMETERS, rank_with_text, ranking_features
 from .text_search import TfidfIndex
+
+
+HISTORICAL_SLOTS = 3
 
 
 def basket_neighbors(index, history) -> list[Neighbor]:
@@ -41,6 +45,42 @@ class TitleNeighbors:
         selected = sorted(maxima, key=lambda item: (-maxima[item], item))[:LIMIT]
         return [Neighbor(anchor, item, scores[item], TEXT_SOURCE)
                 for item in selected for anchor, scores in per_anchor.items() if item in scores]
+
+
+def fit_retrieval_sources(sales, cutoff: str) -> tuple[SequentialIndex, TitleNeighbors]:
+    """Build reusable weekly transition and title TF-IDF indexes through an ISO date."""
+    weeks_by_client = defaultdict(lambda: defaultdict(set))
+    titles = {}
+    for row in sales:
+        if row["order_week"] <= cutoff:
+            item = row["item_id"]
+            week = datetime.fromisoformat(row["order_week"]).date()
+            weeks_by_client[row["client_id"]][week].add(item)
+            titles.setdefault(item, row["item_name"])
+    return fit_sequential(weeks_by_client, datetime.fromisoformat(cutoff).date()), TitleNeighbors(titles)
+
+
+def merge_with_text(history: tuple[str, ...], text: list[str], *,
+                    historical_slots: int = HISTORICAL_SLOTS, limit: int | None = LIMIT) -> list[str]:
+    """Alternate unique IDs with the given history quota and an optional total limit."""
+    if historical_slots < 1 or (limit is not None and limit < 0):
+        raise ValueError("Invalid retrieval quota or limit")
+    streams = deque(((iter(history), historical_slots), (iter(text), 1)))
+    selected = []
+    seen = set()
+    while streams and (limit is None or len(selected) < limit):
+        stream, quota = streams.popleft()
+        added = 0
+        for item in stream:
+            if item in seen:
+                continue
+            seen.add(item)
+            selected.append(item)
+            added += 1
+            if added == quota or len(selected) == limit:
+                streams.append((stream, quota))
+                break
+    return selected
 
 
 def assemble_retrieval_pool(candidates: list[dict], popularity, *,

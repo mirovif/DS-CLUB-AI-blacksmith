@@ -60,8 +60,8 @@ python3 -B -m softline_candidates.second_catalog_experiment \
 ## Локальная стыковка с ранжировщиком
 
 `ranking_adapter.build_and_rank(service, context, neighbors, snapshot, mode, as_of=..., purchase_index=...)`
-сначала вызывает `build_candidates`, затем передаёт его внешний пул в
-`softline.ranking.rank_candidates`. Ранжировщик получает контекст
+сначала вызывает `build_candidates`, затем ранжирует допущенный пул. При нулевом весе текста
+вызывается `softline.ranking.rank_candidates`. Ранжировщик получает контекст
 `{"purchases": [{"item_id": "..."}]}` и возвращает до трёх переданных объектов.
 `ranker_pool` показывает, что получил ранжировщик, `cards` показывает результат.
 `historical_signals` и `text_signals` содержат исходные скоры и якоря,
@@ -73,13 +73,10 @@ python3 -B -m softline_candidates.second_catalog_experiment \
 и `feed_currency`. Сервис объяснений может читать эти карточки. Маршруты HTTP
 и управление сессиями продолжают работать через их текущий источник.
 
-Для офлайн-сравнения `limit_retrieval=True` отсекает пул после допуска до 20.
-Порядок объединения источников зафиксирован в адаптере. Все конфигурации
-используют один `PurchaseIndex` на срез и ранжирование Серёжи со
-`smoothing=10`, `history_weight=1`, `sequence_weight=0`.
-Последовательность и TF-IDF влияют на состав пула. Ранжировщик получает
-одинаковые признаки общего кандидата. В бэктесте используются 817 исторических
-ID с проверкой повторов, фид для метрик не нужен.
+В режиме `backtest` с `limit_retrieval=True` адаптер после допуска чередует до трёх
+исторических кандидатов и одного текстового, убирает дубли и ограничивает пул 20 ID.
+При исчерпании одного источника оставшиеся места заполняются другим. В бэктесте v5
+используются 817 исторических ID с проверкой повторов, фид для метрик не нужен.
 
 Команды ниже выполняются из корня интеграционной рабочей копии.
 Официальный baseline заказчика использует `openpyxl`.
@@ -114,20 +111,50 @@ python3 -B -m softline_candidates.pool_assembly_experiment \
 равна нулю. Этот параметр применяется после сборки пула. Для каталожного
 демо действуют прежний допуск и порядок, в том числе для офферов без `item_id`.
 
+Вызывающий код строит индексы один раз на срез из нормализованных продаж
+с полями `client_id`, `order_week`, `order_id`, `item_id`, `item_name`.
+`fit_retrieval_sources` берёт недели и названия только до `cutoff` включительно.
+`titles.neighbors` ищет по названиям купленных товаров и отдаёт до 20 уникальных
+новых ID с исходными TF-IDF-скорами по якорям. Эти записи передаются вместе
+с co-purchase и переходами даже при `text_weight=0.0`.
+
 ```python
-options = {"as_of": as_of, "purchase_index": index, "limit_retrieval": True}
-control = build_and_rank(service, context, neighbors, snapshot, "backtest", text_weight=0.0, **options)
-reranked = build_and_rank(service, context, neighbors, snapshot, "backtest", text_weight=0.20, **options)
+from softline.purchases import PurchaseIndex
+from softline_candidates.ranking_adapter import basket_neighbors, build_and_rank, fit_retrieval_sources
+
+# sales, cutoff (YYYY-MM-DD), service, context, snapshot и as_of задаёт вызывающий код.
+purchase_index = PurchaseIndex.from_sales(sales, cutoff)
+transitions, titles = fit_retrieval_sources(sales, cutoff)
+history = context.history
+neighbors = [
+    *basket_neighbors(purchase_index, history),
+    *transitions.neighbors(history),
+    *titles.neighbors(history),
+]
+for weight in (0.0, 0.20):
+    result = build_and_rank(
+        service, context, neighbors, snapshot, "backtest", as_of=as_of,
+        purchase_index=purchase_index, limit_retrieval=True, text_weight=weight,
+    )
+    print(weight, [card["item_id"] for card in result["cards"]])
 ```
 
-Официальные **12,66% Precision@3** по когорте A относятся к прежнему прогону
-с `text_weight=0.0`. TF-IDF в том прогоне добавлял кандидатов, а итоговые
-позиции определял исторический скор Серёжи. **12,74%** относятся к весу
-`0.20` на внутреннем мартовском срезе. E5 остаётся отдельным экспериментом.
+**12,66% Precision@3** — результат интегрированного пула по когорте A на
+официальном test v5 с `text_weight=0.0`. TF-IDF участвовал в сборке пула,
+а итоговые позиции определял исторический скор Серёжи. **12,74% Precision@3** —
+результат по когорте A на внутреннем мартовском срезе с `text_weight=0.20`
+при том же правиле сборки `3:1 / K=20`. E5 остаётся отдельным экспериментом.
 
 Проверка обеих конфигураций через рабочий вызов на мартовском срезе и в демо:
 
 ```bash
 python3 -B -m softline_candidates.working_text_ranking_check \
   --workbook "../Датасет_Рекомендации_ЛК_v5.xlsx" --feed ../data/Mindbox.yml.gz
+```
+
+
+Синтетическая проверка пула и демо через `build_and_rank` без Excel и фида:
+
+```bash
+python3 -B -m unittest discover -s tests -p test_ranking_integration.py -v
 ```

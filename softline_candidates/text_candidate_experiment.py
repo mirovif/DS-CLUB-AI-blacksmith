@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import argparse
-from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
 from .catalog_search_experiment import digest
 from .evaluate import pct, recall, table
+from .ranking_adapter import merge_with_text
 from .sequential import LIMIT, fit_sequential
 from .sequential_experiment import INITIAL, SECOND, Request, prepare_requests, read_split
 from .text_search import LocalE5, TfidfIndex, reciprocal_rank_fusion
@@ -17,30 +17,6 @@ BASE = "История"
 LEXICAL = "История + TF-IDF"
 SEMANTIC = "История + E5"
 FUSED = "История + TF-IDF + E5"
-HISTORICAL_SLOTS = 3
-
-
-def merge_with_text(history: tuple[str, ...], text: list[str], *,
-                    historical_slots: int = HISTORICAL_SLOTS, limit: int | None = LIMIT) -> list[str]:
-    """Alternate unique IDs with the given history quota and an optional total limit."""
-    if historical_slots < 1 or (limit is not None and limit < 0):
-        raise ValueError("Invalid retrieval quota or limit")
-    streams = deque(((iter(history), historical_slots), (iter(text), 1)))
-    selected = []
-    seen = set()
-    while streams and (limit is None or len(selected) < limit):
-        stream, quota = streams.popleft()
-        added = 0
-        for item in stream:
-            if item in seen:
-                continue
-            seen.add(item)
-            selected.append(item)
-            added += 1
-            if added == quota or len(selected) == limit:
-                streams.append((stream, quota))
-                break
-    return selected
 
 
 def text_orders(titles: dict[str, str], requests: list[Request], encoder: LocalE5):
