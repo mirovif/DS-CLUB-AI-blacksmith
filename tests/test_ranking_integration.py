@@ -1,0 +1,72 @@
+from datetime import datetime
+from unittest.mock import patch
+import unittest
+
+from softline.explanations import explain
+from softline.purchases import PurchaseIndex
+from softline.ranking import rank_candidates
+
+from softline_candidates import CandidateService, Context, Neighbor, TEXT_SOURCE
+from softline_candidates.catalog import CatalogSnapshot, SalesItem
+from softline_candidates.ranking_adapter import TitleNeighbors, basket_neighbors, build_and_rank
+from softline_candidates.synthetic_demo import AS_OF, make_example
+
+
+def sale(client, order, item):
+    return {"client_id": client, "order_id": order, "order_week": "2026-05-04", "item_id": item}
+
+
+class RankingIntegrationTest(unittest.TestCase):
+    def test_ranker_sees_entire_external_pool_and_all_signals(self):
+        names = ("a", "shared", "late", "lexical", "fourth")
+        snapshot = CatalogSnapshot(None, [SalesItem(key, "", key, key) for key in names])
+        index = PurchaseIndex.from_sales([
+            sale("u1", "basket", "a"), sale("u1", "basket", "shared"), sale("u1", "different", "late"),
+        ], "2026-07-06")
+        neighbors = basket_neighbors(index, ("a",))
+        self.assertEqual(neighbors, [Neighbor("a", "shared", 1, "co_purchase")])
+        neighbors.extend([
+            Neighbor("a", "shared", 2, "sequential_purchase"), Neighbor("a", "shared", 0.5, TEXT_SOURCE),
+            Neighbor("a", "late", 3, "sequential_purchase"), Neighbor("a", "lexical", 0.8, TEXT_SOURCE),
+            Neighbor("a", "fourth", 0.2, TEXT_SOURCE), Neighbor("a", "other", 1, TEXT_SOURCE),
+        ])
+        with patch("softline_candidates.ranking_adapter.rank_candidates", wraps=rank_candidates) as ranker:
+            result = build_and_rank(CandidateService(()), Context(("a",)), neighbors, snapshot, "backtest",
+                                    as_of=datetime.fromisoformat("2026-07-13T00:00:00+03:00"),
+                                    purchase_index=index)
+        self.assertEqual(len(ranker.call_args.args[1]), 4)
+        self.assertEqual(len(result["cards"]), 3)
+        self.assertTrue({row["item_id"] for row in result["cards"]} <= set(names) - {"a"})
+        shared = next(row for row in result["ranker_pool"] if row["item_id"] == "shared")
+        self.assertEqual(shared["anchor_item_ids"], ["a"])
+        self.assertEqual([signal["score"] for signal in shared["historical_signals"]], [1, 2])
+        self.assertEqual([signal["score"] for signal in shared["text_signals"]], [0.5])
+        lexical = next(row for row in result["ranker_pool"] if row["item_id"] == "lexical")
+        self.assertFalse(lexical["historical_support"])
+        self.assertEqual(lexical["evidence"], [])
+        self.assertEqual(result["excluded"][0]["reason_code"], "outside_sales_universe")
+
+    def test_text_neighbor_keeps_only_new_items_and_provenance(self):
+        index = TitleNeighbors({"a": "Agent 10 seats", "b": "Agent 20 seats", "c": "unrelated"})
+        rows = index.neighbors(("a",))
+        self.assertNotIn("a", {row.item_id for row in rows})
+        self.assertEqual(rows[0].anchor_item_id, "a")
+        self.assertEqual(rows[0].item_id, "b")
+        self.assertEqual(rows[0].source, TEXT_SOURCE)
+
+    def test_catalog_only_result_survives_ranking_and_explanation(self):
+        service, context, snapshot, neighbors = make_example()
+        result = build_and_rank(service, context, neighbors, snapshot, "demo", as_of=AS_OF)
+        cards = {card["offer_id"]: card for card in result["cards"]}
+        outside_sales = cards["demo-alt"]
+        self.assertIsNone(outside_sales["item_id"])
+        self.assertEqual((outside_sales["amount_decimal"], outside_sales["currency"]), ("1900", "RUB"))
+        self.assertEqual(outside_sales["feed_currency"], "RUR")
+        self.assertTrue(explain([outside_sales], "why")["evidence_ids"])
+        self.assertEqual(result["excluded"][0]["reason_code"], "incompatible")
+        empty = build_and_rank(service, Context(()), (), snapshot, "demo", as_of=AS_OF)
+        self.assertEqual(empty["cards"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()
