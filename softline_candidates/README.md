@@ -93,3 +93,14 @@ python3 -B -m softline_candidates.integration_experiment --stage official \
   --workbook "$XLSX" --baseline "../baseline (1).py"
 python3 -B -m unittest discover -s tests -q
 ```
+
+### Чувствительность к сборке пула
+
+Внутреннее сравнение квот 3:1 и 1:1 и лимитов 20, 50 и полного пула:
+
+```bash
+python3 -B -m softline_candidates.pool_assembly_experiment \
+  --workbook "../Датасет_Рекомендации_ЛК_v5.xlsx"
+```
+
+Во всех режимах источник TF-IDF отдаёт до 20 ID. Полный пул объединяет их со всеми допущенными историческими кандидатами. Отчёт использует только два внутренних среза.
