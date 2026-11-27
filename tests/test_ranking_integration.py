@@ -54,10 +54,39 @@ class RankingIntegrationTest(unittest.TestCase):
         self.assertEqual(rows[0].item_id, "b")
         self.assertEqual(rows[0].source, TEXT_SOURCE)
 
+    def test_text_weight_reorders_only_the_assembled_historical_pool(self):
+        history = ("anchor",)
+        ids = (*history, "a", "b", "c", "d")
+        snapshot = CatalogSnapshot(None, [SalesItem(item, "", item, item) for item in ids])
+        context = Context(history)
+        service = CandidateService(())
+        neighbors = [Neighbor("anchor", item, 1, "co_purchase") for item in ids[1:]]
+        neighbors.append(Neighbor("anchor", "d", 0.8, TEXT_SOURCE))
+        options = {"as_of": AS_OF, "limit_retrieval": True}
+        default = build_and_rank(service, context, neighbors, snapshot, "backtest", **options)
+        zero = build_and_rank(service, context, neighbors, snapshot, "backtest", text_weight=0, **options)
+        reranked = build_and_rank(service, context, neighbors, snapshot, "backtest", text_weight=0.20, **options)
+        self.assertEqual(default, zero)
+        self.assertEqual(reranked["ranker_pool"], zero["ranker_pool"])
+        self.assertEqual(reranked["candidates"], zero["candidates"])
+        self.assertEqual([row["item_id"] for row in zero["cards"]], ["a", "b", "c"])
+        self.assertEqual([row["item_id"] for row in reranked["cards"]], ["d", "a", "b"])
+        self.assertEqual(reranked["cards"][0]["text_signals"][0]["score"], 0.8)
+
+    def test_rejects_invalid_explicit_text_weights(self):
+        snapshot = CatalogSnapshot(None, [])
+        for weight in (-0.01, 1.01, float("nan"), float("inf")):
+            with self.subTest(weight=weight), self.assertRaisesRegex(ValueError, "text_weight"):
+                build_and_rank(CandidateService(()), Context(()), (), snapshot, "backtest",
+                               as_of=AS_OF, text_weight=weight)
+
     def test_catalog_only_result_survives_ranking_and_explanation(self):
         service, context, snapshot, neighbors = make_example()
         result = build_and_rank(service, context, neighbors, snapshot, "demo", as_of=AS_OF)
         cards = {card["offer_id"]: card for card in result["cards"]}
+        with_weight = build_and_rank(service, context, neighbors, snapshot, "demo",
+                                     as_of=AS_OF, text_weight=0.20)
+        self.assertEqual(with_weight, result)
         outside_sales = cards["demo-alt"]
         self.assertIsNone(outside_sales["item_id"])
         self.assertEqual((outside_sales["amount_decimal"], outside_sales["currency"]), ("1900", "RUB"))
