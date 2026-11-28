@@ -1,151 +1,137 @@
-# Рекомендации для личного кабинета Softline
+# Softline · рекомендации в личном кабинете
 
-Локальное демо хакатона. Личный кабинет читает учебную историю покупок, показывает до трёх подходящих товаров и объясняет выбор. Подбор использует общий модуль кандидатов и ранжирования.
+Хакатонный прототип подбирает до трёх товаров по истории покупок. Он проверяет совместимость и условия продажи, показывает причину рекомендации и по кнопке «Почему?» объясняет, какую задачу клиента решает товар.
 
-## Docker Compose с PostgreSQL
+**[Открыть демо на Vercel](https://softline-ai-blacksmith.vercel.app/)** · [Экраны и сценарии](#что-посмотреть-в-демо) · [Запустить локально](#быстрый-запуск) · [Результаты v5](#оценка-рекомендаций)
 
-На машине с Docker Engine и Compose из корня репозитория:
+![История покупок и связи каталога помогают найти кандидатов. После проверки остаётся до трёх карточек, а «Почему?» показывает объяснение с опорой на проверенные факты.](docs/media/recommendation-flow.png)
 
-```sh
-docker compose up --build --wait
-docker compose exec -T db pg_isready -U softline -d softline
-curl --fail http://127.0.0.1:8765/healthz
-```
+Ветка `master` содержит интегрированную сборку с новым интерфейсом, Docker Compose и каталогом. [Исходная ветка интеграции](https://github.com/mirovif/DS-CLUB-AI-blacksmith/tree/gyfter-catalog-complements-demo) · [Отдельный прототип агента](https://github.com/mirovif/DS-CLUB-AI-blacksmith/tree/ivanbranch)
 
-[ЛК в шаблонном режиме](http://127.0.0.1:8765/) доступен без ключа.
-На чистой машине Docker скачает `postgres:16`, базовый образ `python:3.13-slim`
-и Python-зависимости при сборке приложения. PostgreSQL загрузит три учебных
-профиля, а индексы подбора построятся из синтетических продаж в репозитории.
-Для запуска на другом порту задайте `SOFTLINE_PORT` перед `docker compose up`.
+## Что посмотреть в демо
 
-## Живое «Почему?» через Docker Compose и Ollama
+| Главная личного кабинета | Живой ответ агента «Почему?» |
+| :---: | :---: |
+| [![На главной видны история покупок и карточки рекомендаций](docs/media/cabinet-home.png)](docs/media/cabinet-home.png) | [![Агент объясняет, как ContentReader помогает обработать сканы для Word и Excel](docs/media/office-contentreader.png)](docs/media/office-contentreader.png) |
 
-Запустите отдельный Compose-проект, чтобы сохранить шаблонный ЛК на 8765.
-На Mac с Docker Desktop выделите виртуальной машине достаточно памяти для
-Ollama и модели. При медленном CPU используйте нативный Python-запуск ниже.
+На публичном стенде откройте **Демо-режим**, выберите профиль и нажмите **Применить**.
 
-```sh
-export SOFTLINE_PORT=8768
-docker compose -p softline-ollama -f compose.yaml -f compose.ollama.yaml up --build --wait
-docker compose -p softline-ollama -f compose.yaml -f compose.ollama.yaml exec -T ollama ollama pull qwen3:4b
-docker compose -p softline-ollama -f compose.yaml -f compose.ollama.yaml exec -T ollama ollama list
-```
+| Профиль | Что проверить |
+| --- | --- |
+| **Office 2024 · Windows · OCR сканов** | Появится **ContentReader PDF 15 Business**. Нажмите «Почему?», чтобы увидеть, как он помогает перенести текст из скана в Word или Excel. В поиске по артикулу введите `CR15-2S1W01`. |
+| **Office 2024 · macOS · OCR сканов** | ContentReader исчезнет из выдачи. Откройте «Рекомендации → Граф связей и причины исключений», чтобы увидеть ограничение по совместимости. |
+| **Endpoint · SMTP-шлюз · 10 адресов** | В рекомендации появится защита почты Kaspersky. Цена указана **за один адрес**. |
+| **Профиль закупок B2B** | Откройте «Сравнить варианты». Затем включите сценарий «Изменить цену первой карточки» и нажмите «Почему?». После проверки старая карточка снимается, а обновление показывает новую цену. |
 
-Дополнительно Docker скачает образ `ollama/ollama:0.40.18`, а `ollama pull`
-загрузит около 2,5 ГБ весов `qwen3:4b` в постоянный том `ollama_models`.
-Здоровье контейнеров не означает, что загрузка модели завершилась. Дождитесь
-появления `qwen3:4b` в `ollama list`. Веса и ключи не входят в образ приложения.
-В Compose один запрос «Почему?» получает общий лимит 150 секунд на три шага Ollama.
-Браузер ожидает ответ до 155 секунд. Эти значения учитывают запуск модели на CPU
-в Docker Desktop. Первый запрос после старта Ollama включает загрузку модели
-в память. `ollama list` показывает скачанную модель, а `ollama ps` — загруженную.
-Лимит для запуска без `--ollama` по-прежнему составляет до 60 секунд.
-Ollama доступна только по loopback в общей сетевой области с приложением.
+Профили и история покупок синтетические. Цены каталожных примеров взяты из снимка от 26 ноября 2026 года. На стенде Vercel живые объяснения формируются с DeepSeek. В карточке ответа видны проверенные факты, время проверки и расход модели.
 
-Откройте [живой ЛК](http://127.0.0.1:8768/) и нажмите «Почему?» у карточки
-«Гранит: Журнал аудита» с пометкой «Из каталога». Когда ответ появится, проверьте
-журнал PostgreSQL:
+## Быстрый запуск
+
+Для запуска интегрированной сборки нужны Docker и Compose.
 
 ```sh
-docker compose -p softline-ollama -f compose.yaml -f compose.ollama.yaml exec -T db \
-  psql -U softline -d softline -c "SELECT details FROM demo_events WHERE event = 'explanation' AND details->>'offer_id' = 'offer-b2b-audit' ORDER BY id DESC LIMIT 1"
+git clone --branch master https://github.com/mirovif/DS-CLUB-AI-blacksmith.git
+cd DS-CLUB-AI-blacksmith
+docker compose -p softline up --build --wait
 ```
 
-Успешная запись содержит `model_status=ok`, `fallback=false` и успешные
-`check_offer` и `get_offer_evidence` для `offer-b2b-audit`. Флаг `--ollama`
-использует структурированный JSON для «Почему?» с `qwen3:4b`. Сравнение
-остаётся на штатном транспорте Ollama.
+Откройте [личный кабинет на порту 8765](http://127.0.0.1:8765/). PostgreSQL загрузит учебные профили. «Почему?» и сравнение работают по проверенному серверному шаблону без ключа модели. `docker compose -p softline down` останавливает стенд и сохраняет том с журналом.
 
-### Проверка первого и повторных запросов
-
-Перед первым кликом «Почему?» в новом Compose-проекте проверьте, что модель
-скачана по `ollama list` и ещё отсутствует в `ollama ps`. Перед каждым повтором
-убедитесь, что `qwen3:4b` осталась в памяти:
+### Каталожные профили на Docker
 
 ```sh
-docker compose -p softline-ollama -f compose.yaml -f compose.ollama.yaml exec -T ollama ollama ps
+docker compose -p softline -f compose.yaml -f compose.catalog-review.yaml up --build --wait
 ```
 
-В контрольном прогоне коммита `806b190` на CPU в Docker Desktop Playwright
-нажал «Почему?» у карточки «Гранит: Журнал аудита» (`item_id=null`). Веса уже
-были в томе. Время взято из `latency_ms` в журнале PostgreSQL.
+В «Демо-режиме» появятся профили Office, Endpoint и контрольный профиль Windows. Если порт 8765 занят, задайте `SOFTLINE_PORT` перед запуском.
 
-| Запрос | Время | `model_status` | `fallback` | `check_offer` | `get_offer_evidence` |
-| --- | ---: | --- | --- | --- | --- |
-| Первый после старта | 99,6 с | `ok` | `false` | `ok` | `ok` |
-| Первый повтор | 74,6 с | `ok` | `false` | `ok` | `ok` |
-| Второй повтор | 83,5 с | `ok` | `false` | `ok` | `ok` |
+<details>
+<summary><strong>Запуск на Python и живая модель</strong></summary>
 
-Во всех трёх запросах оба инструмента проверили один оффер `offer-b2b-audit`.
-Время ответа зависит от ресурсов Docker Desktop и состояния модели.
-
-Остановить живой стенд можно через
-`docker compose -p softline-ollama -f compose.yaml -f compose.ollama.yaml down`.
-Тома с базой, включая журнал, и с моделью сохраняются. Шаблонный стенд останавливается
-командой `docker compose down`.
-
-## Демо проверенных каталожных связок
-
-Дополнительный Compose-файл включает синтетические профили Office → ContentReader,
-Endpoint → защита почты и контроль Windows → Kaspersky Standard. Цены и
-характеристики трёх офферов зафиксированы на снимке 26.11.2026 18:31 МСК.
-Синтетическое время проверки — 27.11.2026 00:00 МСК. Цены относятся к снимку.
-В почтовом сценарии цена указана за один адрес, профиль содержит 10 адресов.
+Для Python-запуска нужен Python 3.13 или новее. Базовое демо использует данные из репозитория.
 
 ```sh
-SOFTLINE_PORT=8772 docker compose -p softline-catalog-demo \
-  -f compose.yaml -f compose.ollama.yaml -f compose.catalog-review.yaml up --build --wait
-docker compose -p softline-catalog-demo \
-  -f compose.yaml -f compose.ollama.yaml -f compose.catalog-review.yaml exec -T ollama ollama pull qwen3:4b
-python3 -B tests/catalog_review_browser.py --base-url http://127.0.0.1:8772/
+python3 -B -m softline serve --port 8765
 ```
 
-[ЛК демо-проверки](http://127.0.0.1:8772/) открывает профили через «Демо-режим».
-В PostgreSQL хранятся покупка и тип покупателя. Технические условия и категория
-организации заданы в синтетических профилях для воспроизводимости.
-
-## Запасной запуск без Docker
-
-Для шаблона используйте `python3 -B -m softline serve --port 8769`.
-Для живого режима запустите локальный `ollama serve`, если он ещё не работает,
-и один раз выполните `ollama pull qwen3:4b`. Из корня репозитория:
+Чтобы включить каталожные профили и живой DeepSeek, задайте `POLZA_API_KEY` в окружении из своего хранилища. Для Bash и Zsh:
 
 ```sh
-env -u DATABASE_URL \
-  SOFTLINE_LLM_BASE_URL=http://127.0.0.1:11434/v1 SOFTLINE_LLM_MODEL=qwen3:4b \
-  SOFTLINE_LLM_TIMEOUT=60 python3 -B -m softline serve --live --ollama --port 8768 \
-  --journal /tmp/softline-ollama-8768.jsonl
+SOFTLINE_CATALOG_REVIEW=1 python3 -B -m softline serve --live --port 8772
 ```
 
-[ЛК](http://127.0.0.1:8768/) использует встроенную синтетику. Чтобы подключить
-локальный PostgreSQL, установите зависимости из `requirements.txt` и
-передайте `DATABASE_URL` вместо `env -u DATABASE_URL`. При работе с БД события
-пишутся в `demo_events`.
+Для PowerShell:
 
-## Что показать на защите
+```powershell
+$env:SOFTLINE_CATALOG_REVIEW = '1'
+py -3.14 -X utf8 -B -m softline serve --live --port 8772
+```
 
-1. У профиля B2B одна покупка и три предложения. Одно пришло из каталога за пределами истории продаж. В разделе «Рекомендации» раскройте «Граф связей и причины исключений», чтобы показать источники и причины.
-2. Нажмите «Почему?» и «Сравнить». В «Демо-режиме» выберите «Изменить цену первой карточки», нажмите «Почему?» у первой карточки и «Обновить рекомендации». Старая карточка снимается, а после обновления отображается новая цена.
-3. Переключитесь на B2C с двумя предложениями и на пустой профиль. Сценарии «Источник условий недоступен» и «Обычная выдача» показывают отказ и восстановление каталога.
+Откройте [живое демо на порту 8772](http://127.0.0.1:8772/). При успешном вызове интерфейс показывает «Ответ агента», а API возвращает `model_status=ok` и `fallback=false`. События сохраняются в `var/demo-events.jsonl` или в PostgreSQL при заданном `DATABASE_URL` и установленных зависимостях из `requirements.txt`.
+
+#### Ollama в Docker
+
+Отдельный Compose-проект запускает `qwen3:4b` в локальном Ollama и сохраняет веса в томе `ollama_models`.
+
+```sh
+export SOFTLINE_PORT=8772
+docker compose -p softline-ollama -f compose.yaml -f compose.ollama.yaml -f compose.catalog-review.yaml up --build --wait
+docker compose -p softline-ollama -f compose.yaml -f compose.ollama.yaml -f compose.catalog-review.yaml exec -T ollama ollama pull qwen3:4b
+```
+
+Проверьте появление модели через `ollama list` внутри контейнера. На CPU первый запрос включает загрузку модели в память. В контрольном прогоне Docker Desktop три запроса заняли 99,6, 74,6 и 83,5 секунды. Лимит Compose для «Почему?» составляет 150 секунд. Режим `--ollama` использует структурированный ответ для «Почему?», а сравнение проходит через штатный транспорт Ollama.
+
+</details>
+
+## Как это работает
+
+- **Поиск** собирает кандидатов по совместным и последовательным покупкам, сходству названий и подтверждённым каталожным связям. Каталог позволяет предложить товар, которого ещё нет в истории продаж.
+- **Проверка и ранжирование** учитывают тип покупателя, версию продукта, технические условия, доступность и цену. Причины отсечения видны в графе связей.
+- **Агент** по запросу проверяет оффер, читает доказательства и при сравнении запрашивает допустимые альтернативы. Сервер формирует текст из проверенных фактов. При сбое модели возможен шаблонный ответ, если условия оффера всё ещё подтверждены.
+- **Журнал** связывает решение, показ карточки и объяснение. Сохраняются вызовы инструментов, токены, задержка и признак резервного ответа. Расчётная стоимость по тарифу и списание провайдера учитываются раздельно.
+
+## Оценка рекомендаций
+
+В бэктесте по протоколу Excel v5 ранжирование по истории показало **Precision@3 12,46%** на 337 клиентах с тестовой покупкой и **14,34%** на 172 клиентах из той же группы с одним уникальным товаром в истории.
+
+![Сравнение Precision@3 и Fill Rate для популярности, совместных покупок и ранжирования по истории. Ранжирование по истории даёт лучшую точность на обеих когортах, популярность даёт 100% заполнения.](docs/media/v5-benchmark.png)
+
+<details>
+<summary><strong>Точные значения и протокол</strong></summary>
+
+Обучение включает неделю с 31 августа 2026 года, тест начинается с 7 сентября. В каждой ячейке указаны **Precision@3 / Fill Rate**.
+
+| Когорта | Клиенты | Популярность | Совместные покупки | Ранжирование по истории |
+| --- | ---: | ---: | ---: | ---: |
+| A · есть история и новая покупка в тесте | 337 | 5,44% / 100% | 5,64% / 92,3% | **12,46% / 97,9%** |
+| B · клиенты из A с одним уникальным товаром в истории | 172 | 7,36% / 100% | 6,01% / 87,2% | **14,34% / 96,5%** |
+
+Precision@3 всегда делит число попаданий на три. Fill Rate показывает долю клиентов, получивших хотя бы одну рекомендацию. Бэктест использует историю продаж. Оригинальный Excel хранится вне Git. [Данные, протокол и разрезы B2B/B2C](docs/purchase-ranking.md)
+
+```sh
+python3 -m softline backtest --xlsx "/путь/к/Датасет_Рекомендации_ЛК_v5.xlsx" --output var/backtest/v5.json
+```
+
+</details>
 
 ## Проверки
 
-Для локальных команд нужен Python 3.13 или новее.
+![Сценарная оценка агента на синтетике: 11 из 11 сценариев пройдено, 8 из 8 ответов по фактам, 3 из 3 корректных отказов и 5 из 5 проверок резервного ответа. Резервные ответы входят в ответы по фактам.](docs/media/agent-checks.png)
 
 ```sh
 python3 -m unittest discover -s tests -q
-python3 -m softline agent-eval
-docker compose exec -T -e SOFTLINE_TEST_DATABASE_URL=postgresql://softline@db/softline app python -B - < tests/test_storefront.py
-docker compose exec db psql -U softline -d softline -c "SELECT at, event, decision_id, details FROM demo_events ORDER BY id DESC LIMIT 12;"
+python3 -m softline agent-eval --output var/agent-eval/report.json
 ```
 
-Тест PostgreSQL использует временную схему. Профили, цены и доказательства на витрине учебные. Бэктест на оригинальном Excel описан в [документации ранжирования](docs/purchase-ranking.md). Параметры живого агента и прежние результаты собраны в [передаче проекта](HANDOFF.md).
+`agent-eval` проверяет контроллер с воспроизводимыми ответами модели. Среди сценариев есть неподтверждённый факт, смена цены, ограничение области доступа, отказ источника и таймаут. Для браузерного прогона каталожных сценариев установите Playwright и Chromium и укажите URL стенда с `SOFTLINE_CATALOG_REVIEW=1` и живой моделью.
 
+```sh
+python3 -B tests/catalog_review_browser.py --base-url http://127.0.0.1:8772/
+```
 
-Для браузерной проверки установите Playwright и Chromium в локальное тестовое окружение. Команда `python3 -B tests/browser_smoke.py` сама поднимает backend на свободном порту. Для проверки уже запущенного стенда передайте `--base-url http://127.0.0.1:8765/`.
-
-## Связь с фронтендом
-
-`GET /api/recommendations` возвращает историю покупок, решение и готовые карточки. Серверный маршрут вызывает `DemoCatalog.select()`, который запускает `build_and_rank()` в режиме `demo`. Снимок каталога и профили учебные. Индексы co-purchase, переходов и TF-IDF строятся один раз из `data/demo_training_sales.json`. История сессии при запуске с `DATABASE_URL` читается из PostgreSQL. Полную проверку исторического ранжирования выполняют отдельно по протоколу v5.
-
-Карточка содержит `offer_id`, `name`, `available`, числовой `amount` в единицах валюты, `currency`, `fact`, `source_url`, `checked_at` и `version`. У каталожных офферов `item_id` может отсутствовать. Сервер добавляет `offer_ref` к текущему решению. Этот идентификатор используется в `POST /explanations` для действий `why` и `compare`, а вместе с `decision_id` — в `POST /api/impressions` для регистрации показов. При `changed` или `unavailable` кабинет снимает карточки, указанные в ответе.
+| Раздел | Где смотреть |
+| --- | --- |
+| Интерфейс и API | [`softline/static`](softline/static/) · [`softline/app.py`](softline/app.py) |
+| Кандидаты и ранжирование | [`softline_candidates`](softline_candidates/) · [`softline/ranking.py`](softline/ranking.py) |
+| Агент и объяснения | [`softline/agent.py`](softline/agent.py) · [`softline/explanations.py`](softline/explanations.py) |
+| Протокол и эксперименты | [Контекст задачи](docs/hackathon-brief.md) · [Ранжирование](docs/purchase-ranking.md) · [Эксперименты](docs/experiments/) |
